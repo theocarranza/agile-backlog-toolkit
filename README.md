@@ -1,7 +1,7 @@
 # agile-backlog-toolkit
 
-[![Release](https://img.shields.io/github/v/release/theocarranza/agile-workflow-marketplace?label=version&color=0e7c86)](https://github.com/theocarranza/agile-workflow-marketplace/releases)
-[![License: MIT](https://img.shields.io/github/license/theocarranza/agile-workflow-marketplace)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/theocarranza/agile-backlog-toolkit?label=version&color=0e7c86)](https://github.com/theocarranza/agile-backlog-toolkit/releases)
+[![License: MIT](https://img.shields.io/github/license/theocarranza/agile-backlog-toolkit)](LICENSE)
 [![Skills](https://img.shields.io/badge/skills-9-2563eb)](skills/)
 [![Agent Skills](https://img.shields.io/badge/spec-agentskills.io-5C2D91)](https://agentskills.io/specification)
 [![skills.sh](https://img.shields.io/badge/listed-skills.sh-000000)](https://skills.sh/)
@@ -22,16 +22,16 @@ Nine [Agent Skills](https://agentskills.io/specification)-compliant conductors p
 
 ```bash
 # Cursor
-curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-workflow-marketplace/main/adapters/cursor/install.sh \
-  | bash -s -- --repo theocarranza/agile-workflow-marketplace --ref main
+curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-backlog-toolkit/main/adapters/cursor/install.sh \
+  | bash -s -- --repo theocarranza/agile-backlog-toolkit --ref main
 
 # Claude Code
-curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-workflow-marketplace/main/adapters/claude/install.sh \
-  | bash -s -- --repo theocarranza/agile-workflow-marketplace --ref main
+curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-backlog-toolkit/main/adapters/claude/install.sh \
+  | bash -s -- --repo theocarranza/agile-backlog-toolkit --ref main
 
 # Codex
-curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-workflow-marketplace/main/adapters/codex/install.sh \
-  | bash -s -- --repo theocarranza/agile-workflow-marketplace --ref main
+curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-backlog-toolkit/main/adapters/codex/install.sh \
+  | bash -s -- --repo theocarranza/agile-backlog-toolkit --ref main
 ```
 
 Optional project MCP wiring (orchestrator env + Azure/Linear):
@@ -50,12 +50,18 @@ The plugin bundles the orchestrator's MCP server and resolves its own path, so t
 setup — no clone, no installer, no per-project `.mcp.json` entry:
 
 ```text
-/plugin marketplace add https://github.com/theocarranza/agile-workflow-marketplace
+/plugin marketplace add https://github.com/theocarranza/agile-backlog-toolkit
 /plugin install agile-backlog-toolkit
 ```
 
 Restart Claude Code afterwards. Orchestrator tools arrive as
-`mcp__plugin_agile-backlog-toolkit-orchestrator__<tool>`.
+`mcp__plugin_agile-backlog-toolkit_orchestrator__<tool>` — plugin name and server name are joined by
+an underscore, not a hyphen, because the server is named `orchestrator` in `.mcp.json`. Hook matchers
+and permission rules written against the installer's `mcp__agile-backlog-toolkit-orchestrator__<tool>`
+do not match the plugin's names.
+
+Requires **0.12.1 or newer**. In 0.12.0 this server could not start at all: it failed with
+`MCP error -32000: Connection closed`. If you see that, upgrade.
 
 This channel does not install the `agile-backlog-toolkit` CLI or the Azure DevOps MCP server. If you want
 those, or you use Cursor, Codex, or Antigravity, use the installer below instead — but use **one or
@@ -68,7 +74,7 @@ You only provide your Azure DevOps organization. Everything else is discovered o
 where local artifacts go is asked for — never assumed.
 
 ```bash
-git clone https://github.com/theocarranza/agile-workflow-marketplace.git
+git clone https://github.com/theocarranza/agile-backlog-toolkit.git
 cd agile-backlog-toolkit
 ./install.sh
 ```
@@ -82,7 +88,7 @@ Non-interactive:
 Remote bootstrap (no manual clone):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-workflow-marketplace/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/theocarranza/agile-backlog-toolkit/main/install.sh \
   | bash -s -- -y --azure-org <org-slug> --project-dir /path/to/your/project
 ```
 
@@ -107,13 +113,13 @@ Limit to specific hosts:
 Root `skills/` symlinks expose the nine skills for [skills.sh](https://skills.sh/) and [openskills.cc](https://openskills.cc/skills) discovery:
 
 ```bash
-npx skills add theocarranza/agile-workflow-marketplace
+npx skills add theocarranza/agile-backlog-toolkit
 ```
 
 For agents that load `AGENTS.md` via [OpenSkills](https://www.npmjs.com/package/openskills):
 
 ```bash
-npx openskills install theocarranza/agile-workflow-marketplace --universal
+npx openskills install theocarranza/agile-backlog-toolkit --universal
 npx openskills sync -y
 ```
 

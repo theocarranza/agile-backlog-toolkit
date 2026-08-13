@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-08-13
+
 ### Fixed
 
 - **The bundled MCP server failed to start on every host.** 0.12.0 changed the `orchestrator`
@@ -17,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MCP error -32000: Connection closed`. Restored `${CLAUDE_PLUGIN_ROOT}`, which Claude Code
   expands and which `docs/orchestrator.md` already documented. `scripts/validate.sh` and
   `test/test_plugin_manifests.py` enforced the broken value, so both are updated to match.
+
+### Documentation
+
+- **README pointed at the repository's former name.** `theocarranza/agile-workflow-marketplace` still
+  resolves through GitHub's rename redirect, so the badges and `curl | bash` installers worked, but
+  the redirect only holds until someone claims the old name. README badges, install commands, and the
+  `homepage`/`repository` fields in `.plugin/`, `.claude-plugin/`, and `.cursor-plugin/` now use
+  `theocarranza/agile-backlog-toolkit`. `install.sh`, `scripts/install.py`, `docs/`, and the adapter
+  READMEs still carry the old name and are left for a follow-up.
+- **README documented an MCP tool prefix that no host generates.** It gave the plugin's tools as
+  `mcp__plugin_agile-backlog-toolkit-orchestrator__<tool>`; the real prefix joins plugin and server
+  names with an underscore — `mcp__plugin_agile-backlog-toolkit_orchestrator__<tool>`. Hook matchers
+  and permission rules copied from the README could never have matched.
 
 ## [0.12.0] - 2026-08-06
 

@@ -11,7 +11,7 @@
       "name": "agile-backlog-toolkit",
       "source": "./",
       "description": "Agile backlog toolkit for vendor-neutral work-item workflows. Skills: decompose-backlog, validate-artifact, auto-fix-artifact, split-story, generate-work-item, enrich-work-item, generate-plain-language-documentation, generate-breakdown-work-items, amend-workitems. Bundles the deterministic Python orchestrator as an MCP server for quality gates. Shared rules and provider-neutral guardrails.",
-      "version": "0.12.0"
+      "version": "0.12.1"
     }
   ]
 }
