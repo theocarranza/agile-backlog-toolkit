@@ -79,7 +79,7 @@ class TestBundledMcpServer(unittest.TestCase):
 
     def test_server_resolves_its_own_path(self) -> None:
         server = load(PLUGIN_MCP)["mcpServers"]["orchestrator"]
-        self.assertEqual(server["env"]["PYTHONPATH"], "${PLUGIN_ROOT}")
+        self.assertEqual(server["env"]["PYTHONPATH"], "${CLAUDE_PLUGIN_ROOT}")
         self.assertEqual(server["args"], ["-m", "orchestrator_core", "mcp"])
 
     def test_plugin_root_is_importable_as_declared(self) -> None:

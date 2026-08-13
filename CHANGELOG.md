@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The bundled MCP server failed to start on every host.** 0.12.0 changed the `orchestrator`
+  server's `PYTHONPATH` to `${PLUGIN_ROOT}` on the assumption that it was the portable Open Plugins
+  spelling, but no host substitutes that name. `PYTHONPATH` was therefore set to the literal string
+  `${PLUGIN_ROOT}`, and the server died at startup with
+  `python3: No module named orchestrator_core`, surfacing to the user as
+  `MCP error -32000: Connection closed`. Restored `${CLAUDE_PLUGIN_ROOT}`, which Claude Code
+  expands and which `docs/orchestrator.md` already documented. `scripts/validate.sh` and
+  `test/test_plugin_manifests.py` enforced the broken value, so both are updated to match.
+
 ## [0.12.0] - 2026-08-06
 
 ### Changed
