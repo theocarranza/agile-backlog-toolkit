@@ -87,10 +87,10 @@ for host in ("cursor", "claude", "codex"):
 mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
 server = mcp["mcpServers"]["orchestrator"]
 match server.get("env", {}).get("PYTHONPATH"):
-    case "${PLUGIN_ROOT}":
+    case "${CLAUDE_PLUGIN_ROOT}":
         pass
     case other:
-        fail(f".mcp.json PYTHONPATH must be ${{PLUGIN_ROOT}}, got {other!r}")
+        fail(f".mcp.json PYTHONPATH must be ${{CLAUDE_PLUGIN_ROOT}}, got {other!r}")
 
 for skill_name in REQUIRED_SKILLS:
     skill = ROOT / "skills" / skill_name / "SKILL.md"
