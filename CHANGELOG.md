@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Added
+
+- Add managed Markdown templates for Epics, Features, and User Stories in English and Brazilian Portuguese, with an item-local Definition of Done.
+- Add the `managed-artifact` command so trackers can shape and validate Markdown with their own IDs, state, and field aliases. Reshaping preserves local checklist entries and keeps imported source quoted with its provenance. Standalone draft validation keeps its existing contract.
+
 ## [0.12.1] - 2026-08-13
 
 ### Fixed
