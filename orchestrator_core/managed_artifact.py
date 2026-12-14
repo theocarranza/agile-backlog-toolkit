@@ -130,7 +130,65 @@ def _numeric_id(value: Any) -> int | None:
 
 
 def _quote(text: str) -> str:
-    return "\n".join("> " + line for line in text.split("\n"))
+    return "\n".join("> " + line for line in text.splitlines())
+
+
+def _without_marked(text: str, start: str, end: str) -> str:
+    normalized = "\n".join(text.splitlines())
+    return re.sub(re.escape(start) + r".*?" + re.escape(end), "", normalized, flags=re.S)
+
+
+def _unchecked(text: str) -> str:
+    return re.sub(r"(?m)^(\s*(?:[-*+]|\d+[.)])\s+)\[[xX]\]", r"\1[ ]", text)
+
+
+def _render_section(content: str, previous: str, fields: dict[str, str], aliases: dict[str, str], *, checklist: bool = False) -> str:
+    def substitute(line: str, fallback: str) -> str:
+        return _PLACEHOLDER.sub(lambda m: fields.get(aliases.get(m.group(1), m.group(1)), fallback), line)
+    if not previous:
+        rendered = substitute(content, "@TODO")
+        return _unchecked(rendered) if checklist else rendered
+    def additions(line: str) -> str:
+        mapped = [aliases.get(p, p) for p in _PLACEHOLDER.findall(line)]
+        missing = [fields[key] for key in mapped if key in fields and fields[key] and fields[key] not in previous]
+        return substitute(line, "").strip() if missing else ""
+    new_lines = [line for line in (additions(line) for line in content.splitlines()) if line]
+    rendered = "\n".join(new_lines)
+    return "\n".join(part for part in (previous, _unchecked(rendered) if checklist else rendered) if part)
+
+
+def _checklist_entry(line: str) -> str | None:
+    match = re.match(r"^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(.+?)\s*$", line)
+    return match.group(1) if match else None
+
+
+def _render_dod(content: str, previous: str, fields: dict[str, str], aliases: dict[str, str]) -> str:
+    if not previous:
+        return _render_section(content, "", fields, aliases, checklist=True)
+    existing = {_checklist_entry(line) for line in previous.splitlines()}
+    def render(line: str) -> str:
+        return _PLACEHOLDER.sub(lambda m: fields.get(aliases.get(m.group(1), m.group(1)), ""), line)
+    candidates = [line for line in content.splitlines() if _checklist_entry(line) is not None
+                  and all(aliases.get(p, p) in fields for p in _PLACEHOLDER.findall(line))]
+    additions = {_checklist_entry(render(line)): _unchecked(render(line)) for line in candidates
+                 if _checklist_entry(render(line)) not in existing}
+    return "\n".join([previous, *additions.values()])
+
+
+def _required_in_section(field: str, heading: str, template_section: str, actual: str, fields: dict[str, str], aliases: dict[str, str]) -> bool:
+    if heading not in _DOD.values():
+        return fields[field] in actual
+    lines = [line for line in template_section.splitlines() if field in [aliases.get(p, p) for p in _PLACEHOLDER.findall(line)]]
+    actual_entries = {_checklist_entry(line) for line in actual.splitlines()}
+    def matches(line: str) -> bool:
+        expected = _PLACEHOLDER.sub(lambda m: fields.get(aliases.get(m.group(1), m.group(1)), ""), line)
+        entry = _checklist_entry(expected)
+        return entry in actual_entries if entry is not None else fields[field] in actual
+    return any(matches(line) for line in lines)
+
+
+def _source_block(source: dict[str, str]) -> str:
+    return "**Provenance:** " + _quote(source["provenance"]) + "\n\n" + _quote(source["text"])
 
 
 def _slug(title: str) -> str:
@@ -211,11 +269,12 @@ def shape_managed_artifact(request: dict[str, Any], template: str) -> dict[str, 
     item = request["item"]
     existing = request.get("existing_document", "")
     existing_meta, _ = _metadata(existing)
-    old_keys = _keys(request, "previous_metadata_aliases")
+    old_keys = _keys(request, "previous_metadata_aliases" if "previous_metadata_aliases" in request else "metadata_aliases")
     old_id = _value(existing_meta.get(old_keys["id"]))
     if old_id is not None and _numeric_id(old_id) != _numeric_id(item["id"]):
         return {"ok": False, "errors": ["existing document identity does not match item.id"]}
-    existing_prefix, existing_sections = _parts(_metadata(existing)[1])
+    local_document = _without_marked(_metadata(existing)[1], _BEGIN, _END)
+    existing_prefix, existing_sections = _parts(local_document)
     fields = item.get("fields", {})
     aliases = request.get("aliases", {})
     template_meta, template_body = _metadata(template)
@@ -223,16 +282,16 @@ def shape_managed_artifact(request: dict[str, Any], template: str) -> dict[str, 
     introduction = _remove_title(existing_prefix) or _remove_title(template_prefix)
     def render_section(heading: str, content: str) -> str:
         previous = existing_sections.get(heading, "")
-        mapped = [aliases.get(p, p) for p in _PLACEHOLDER.findall(content)]
-        use_template = any(k in fields for k in mapped) or not previous
-        chosen = _PLACEHOLDER.sub(lambda m: fields.get(aliases.get(m.group(1), m.group(1)), "@TODO"), content) if use_template else previous
-        return "## " + heading + "\n\n" + chosen.strip()
+        return "## " + heading + "\n\n" + _render_section(content, previous, fields, aliases).strip()
 
     rendered = "\n\n".join(render_section(heading, content) for heading, content in template_sections.items() if heading not in _DOD.values())
     source = item.get("source")
-    preserved_source = _marked(existing, _BEGIN, _END)
+    preserved_source = "\n".join(
+        line if not line or line.startswith((">", "**Provenance:** >")) else "> " + line
+        for line in _marked(existing, _BEGIN, _END).splitlines()
+    )
     if source:
-        incoming = "**Provenance:** " + _quote(source["provenance"]) + "\n\n" + _quote(source["text"])
+        incoming = _source_block(source)
         if not preserved_source:
             preserved_source = incoming
         elif incoming not in preserved_source:
@@ -240,11 +299,14 @@ def shape_managed_artifact(request: dict[str, Any], template: str) -> dict[str, 
     excluded = set(template_sections) | set(_DOD.values()) | {"Imported source (untrusted)", "Preserved local content"}
     extra_sections = {k: v for k, v in existing_sections.items() if k not in excluded}
     local = _marked(existing, _EXISTING_BEGIN, _EXISTING_END)
-    dod = _section(existing, _DOD[item["language"]])
+    dod = _section(local_document, _DOD[item["language"]])
     if not dod:
         other = next((h for h in _DOD.values() if h != _DOD[item["language"]]), "")
-        dod = _section(existing, other)
-    if not dod:
+        dod = _section(local_document, other)
+    template_dod = template_sections.get(_DOD[item["language"]], "")
+    if template_dod:
+        dod = _render_dod(template_dod, dod, fields, aliases)
+    elif not dod:
         dod = "- [ ] @TODO"
     keys = _keys(request, "metadata_aliases")
     metadata = {k: v for k, v in {**template_meta, **existing_meta}.items() if k not in set(old_keys.values()) | _RESERVED}
@@ -261,6 +323,14 @@ def shape_managed_artifact(request: dict[str, Any], template: str) -> dict[str, 
             metadata[key] = f"{key}: {json.dumps(item[key], ensure_ascii=False)}"
         elif key in existing_meta:
             metadata[key] = existing_meta[key]
+    mapped_fields = {aliases.get(p, p) for p in _PLACEHOLDER.findall(template)}
+    unmapped = {key: value for key, value in fields.items() if key not in mapped_fields}
+    if unmapped:
+        existing_lines = extra_sections.get("Unmapped tracker fields", "").splitlines()
+        prefixes = [f"- {json.dumps(key, ensure_ascii=False)}:" for key in unmapped]
+        retained = [line for line in existing_lines if not any(line.startswith(prefix) for prefix in prefixes)]
+        field_lines = [f"- {json.dumps(key, ensure_ascii=False)}: {json.dumps(value, ensure_ascii=False)}" for key, value in sorted(unmapped.items())]
+        extra_sections["Unmapped tracker fields"] = "\n".join(sorted(retained + field_lines))
     frontmatter = "\n".join(metadata.values())
     blocks = ["---\n" + frontmatter + "\n---", "# " + item["title"], introduction, rendered, "## " + _DOD[item["language"]] + "\n\n" + dod]
     if preserved_source:
@@ -288,6 +358,14 @@ def validate_managed_artifact(request: dict[str, Any], template: str) -> dict[st
         actual = _value(metadata.get(keys[key]))
         if (_numeric_id(actual) != _numeric_id(value)) if key == "id" else (actual != value):
             errors.append(f"document {key} does not match item")
+    for name in ("parentId", "createdAt", "updatedAt", "links"):
+        if name in item and _value(metadata.get(keys[name])) != item[name]:
+            errors.append(f"document {name} does not match item")
+    for name in ("source_provider", "source_id", "source_scope", "sync", "supporting_note"):
+        if name in item and _value(metadata.get(name)) != item[name]:
+            errors.append(f"document {name} does not match item")
+    if item.get("source") and _source_block(item["source"]) not in _marked(document, _BEGIN, _END):
+        errors.append("document missing quoted source")
     if _value(metadata.get("type")) != "ticket" or _value(metadata.get("provider")) != "local":
         errors.append("document must use local ticket metadata")
     title = re.search(r"(?m)^# (.+)$", body)
@@ -301,7 +379,8 @@ def validate_managed_artifact(request: dict[str, Any], template: str) -> dict[st
     fields = item.get("fields", {})
     for field in request.get("required_fields", []):
         containing = [heading for heading, content in _sections(_metadata(template)[1]).items() if field in [aliases.get(p, p) for p in _PLACEHOLDER.findall(content)]]
-        if not any(fields[field] in sections.get(heading, "") for heading in containing):
+        template_sections = _sections(_metadata(template)[1])
+        if not any(_required_in_section(field, heading, template_sections[heading], sections.get(heading, ""), fields, aliases) for heading in containing):
             errors.append(f"required field missing from document: {field}")
     if not sections.get(_DOD[item["language"]]):
         errors.append("missing Definition of Done section")

@@ -107,6 +107,118 @@ class ManagedArtifactTests(unittest.TestCase):
         self.assertIn('First note\n\nSecond note', third['document'])
         self.assertEqual(second, third)
 
+    def test_carriage_return_source_stays_quoted_after_reshape(self):
+        item = {**request()['item'], 'source': {'provenance': 'remote\r## fake', 'text': 'abc\r## Definition of Done\r- [x] imported'}}
+        first = shape_managed_artifact(request(item=item), TEMPLATE)
+        second = shape_managed_artifact(request(item=item, existing_document=first['document']), TEMPLATE)
+        self.assertEqual(first, second)
+        self.assertIn('> abc\n> ## Definition of Done\n> - [x] imported', second['document'])
+        self.assertIn('## Definition of Done\n\n- [ ] @TODO', second['document'])
+        self.assertTrue(validate_managed_artifact(request(item=item, document=second['document']), TEMPLATE)['ok'])
+
+    def test_legacy_carriage_return_source_is_requoted_before_parse(self):
+        item = {**request()['item'], 'source': {'provenance': 'remote', 'text': 'abc\r## Definition of Done\r- [x] imported'}}
+        first = shape_managed_artifact(request(item=item), TEMPLATE)
+        legacy = first['document'].replace('> abc\n> ## Definition of Done\n> - [x] imported', '> abc\r## Definition of Done\r- [x] imported')
+        reshaped = shape_managed_artifact(request(item=item, existing_document=legacy), TEMPLATE)
+        self.assertEqual(first, reshaped)
+
+    def test_template_dod_required_and_local_checks(self):
+        template = '## Goal\n\n{{GOAL}}\n\n## Definition of Done\n\n- [x] {{DEFINITION_OF_DONE_1}}\n- [x] Static\n'
+        item = {**request()['item'], 'fields': {'goal': 'Value', 'DEFINITION_OF_DONE_1': 'Ship'}}
+        params = request(item=item, required_fields=['goal', 'DEFINITION_OF_DONE_1'])
+        first = shape_managed_artifact(params, template)
+        self.assertIn('- [ ] Ship\n- [ ] Static', first['document'])
+        self.assertTrue(validate_managed_artifact({**params, 'document': first['document']}, template)['ok'])
+        edited = first['document'].replace('- [ ] Ship', '- [x] Ship')
+        second = shape_managed_artifact({**params, 'existing_document': edited}, template)
+        self.assertIn('- [x] Ship', second['document'])
+
+    def test_partial_fields_keep_other_local_edits_and_unmapped_fields(self):
+        template = '## Criteria\n\n- {{CRITERION_1}}\n- {{CRITERION_2}}\n'
+        item = {**request()['item'], 'fields': {'CRITERION_1': 'One', 'CRITERION_2': 'Two', 'extra': 'preserved'}}
+        params = {'item': item}
+        first = shape_managed_artifact(params, template)
+        edited = first['document'].replace('- Two', '- Locally edited')
+        item = {**item, 'fields': {'CRITERION_1': 'Updated', 'extra': 'preserved'}}
+        second = shape_managed_artifact({'item': item, 'existing_document': edited}, template)
+        self.assertIn('- Locally edited', second['document'])
+        self.assertIn('- Updated', second['document'])
+        self.assertIn('"extra": "preserved"', second['document'])
+        self.assertEqual(second, shape_managed_artifact({'item': item, 'existing_document': second['document']}, template))
+
+    def test_ambiguous_section_edits_are_preserved_and_idempotent(self):
+        template = '## Criteria\n\n- {{A}}\n- {{B}}\n'
+        item = {**request()['item'], 'fields': {'A': 'One', 'B': 'Two'}}
+        first = shape_managed_artifact({'item': item}, template)
+        item = {**item, 'fields': {'A': 'New'}}
+        for before, after in [('- One\n- Two', '- One\n- Local\n- Two'),
+                              ('- One\n- Two', '- One\n- Two\n  continuation'),
+                              ('- One\n- Two', '- Two\n- One')]:
+            edited = first['document'].replace(before, after)
+            shaped = shape_managed_artifact({'item': item, 'existing_document': edited}, template)
+            self.assertIn(after, shaped['document'])
+            self.assertIn('- New', shaped['document'])
+            self.assertNotIn('@TODO', shaped['document'].split('## Criteria')[1].split('## Definition')[0])
+            self.assertEqual(shaped, shape_managed_artifact({'item': item, 'existing_document': shaped['document']}, template))
+
+    def test_same_line_fields_preserve_existing_content(self):
+        template = '## Criteria\n\n- {{A}} / {{B}}\n'
+        item = {**request()['item'], 'fields': {'A': 'One', 'B': 'Two'}}
+        first = shape_managed_artifact({'item': item}, template)
+        item = {**item, 'fields': {'A': 'New'}}
+        second = shape_managed_artifact({'item': item, 'existing_document': first['document']}, template)
+        self.assertIn('- One / Two', second['document'])
+        self.assertIn('New', second['document'])
+        self.assertEqual(second, shape_managed_artifact({'item': item, 'existing_document': second['document']}, template))
+
+    def test_required_dod_adds_unchecked_item_and_keeps_completed(self):
+        template = '## Definition of Done\n\n- [ ] {{A}}\n1. [x] Ordered\n'
+        item = {**request()['item'], 'fields': {'A': 'One'}}
+        first = shape_managed_artifact({'item': item}, template)
+        self.assertIn('1. [ ] Ordered', first['document'])
+        edited = first['document'].replace('- [ ] One', '- [x] One')
+        item = {**item, 'fields': {'A': 'Changed'}}
+        params = {'item': item, 'required_fields': ['A']}
+        second = shape_managed_artifact({**params, 'existing_document': edited}, template)
+        self.assertIn('- [x] One', second['document'])
+        self.assertIn('- [ ] Changed', second['document'])
+        self.assertTrue(validate_managed_artifact({**params, 'document': second['document']}, template)['ok'])
+        self.assertEqual(second, shape_managed_artifact({**params, 'existing_document': second['document']}, template))
+
+    def test_dod_complete_entry_identity_and_static_items(self):
+        template = '## Definition of Done\n\n- [ ] {{A}}\n- [ ] Verify delivery\n'
+        item = {**request()['item'], 'fields': {'A': 'Test'}}
+        old = '---\nprovider_id: 12345\n---\n# Old\n\n## Definition of Done\n\n- [x] Test login\n'
+        params = {'item': item, 'required_fields': ['A']}
+        shaped = shape_managed_artifact({**params, 'existing_document': old}, template)
+        self.assertIn('- [x] Test login\n- [ ] Test\n- [ ] Verify delivery', shaped['document'])
+        self.assertTrue(validate_managed_artifact({**params, 'document': shaped['document']}, template)['ok'])
+        invalid = shaped['document'].replace('- [ ] Test\n', '')
+        self.assertFalse(validate_managed_artifact({**params, 'document': invalid}, template)['ok'])
+        self.assertEqual(shaped, shape_managed_artifact({**params, 'existing_document': shaped['document']}, template))
+        different_marker = shaped['document'].replace('- [ ] Test\n', '1. [x] Test\n')
+        self.assertTrue(validate_managed_artifact({**params, 'document': different_marker}, template)['ok'])
+        again = shape_managed_artifact({**params, 'existing_document': different_marker}, template)
+        self.assertNotIn('- [ ] Test\n', again['document'])
+
+    def test_validation_rejects_missing_supplied_metadata_and_source(self):
+        item = {**request()['item'], 'links': [{'url': 'https://example.com'}], 'source_id': 'remote-7'}
+        params = request(item=item)
+        document = shape_managed_artifact(params, TEMPLATE)['document']
+        self.assertTrue(validate_managed_artifact({**params, 'document': document}, TEMPLATE)['ok'])
+        for damaged in (document.replace('links: [{"url": "https://example.com"}]', ''),
+                        document.replace('source_id: "remote-7"', ''),
+                        document.replace('> - [x] malicious', '- [x] malicious')):
+            self.assertFalse(validate_managed_artifact({**params, 'document': damaged}, TEMPLATE)['ok'])
+
+    def test_current_alias_identity_is_checked_by_default(self):
+        old = '---\nnumber: 0022\n---\n# Old\n'
+        item = {**request()['item'], 'id': 44}
+        result = shape_managed_artifact(request(item=item, metadata_aliases={'id': 'number'}, existing_document=old), TEMPLATE)
+        self.assertFalse(result['ok'])
+        self.assertIn('identity', result['errors'][0])
+
     def test_cli_malformed_types_return_json(self):
         for data in ({'operation': [], 'item': request()['item'], 'template': TEMPLATE},
                      {'operation': 'shape', 'item': {**request()['item'], 'type': []}, 'template': TEMPLATE},

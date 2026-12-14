@@ -104,8 +104,11 @@ Omit `template` to select the bundled canonical template for the item type and l
 (`en` or `pt-br`), or provide the selected template's Markdown as a string. `item.fields` maps
 field names to values; optional `aliases` maps template placeholder names to those field names.
 `required_fields` can name fields the caller requires; validation also checks their document
-content. Missing mapped values render as `@TODO`. The item ID may be a positive integer or a
-positive numeric string, including a zero-padded string.
+content. On creation, missing mapped values render as `@TODO`. On reshape, existing section
+content is preserved; supplied mapped values absent from that section are appended. Earlier
+values may remain alongside updates because local edits cannot be reliably mapped back to fields.
+New Definition of Done items are unchecked, and existing checks are retained. The item ID may
+be a positive integer or a positive numeric string, including a zero-padded string.
 Optional `metadata_aliases` maps logical metadata fields to frontmatter keys. During a profile
 migration, supply the old mapping as `previous_metadata_aliases` and the new mapping as
 `metadata_aliases`, so shaping reads old keys and writes new ones.
