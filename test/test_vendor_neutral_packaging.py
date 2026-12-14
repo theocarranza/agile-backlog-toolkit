@@ -13,8 +13,11 @@ PACKAGE = ROOT
 TEMPLATES = PACKAGE / "common" / "templates"
 CANONICAL = (
     "canonical-epic.md",
+    "canonical-epic.en.md",
     "canonical-feature.md",
+    "canonical-feature.en.md",
     "canonical-user-story.md",
+    "canonical-user-story.en.md",
     "canonical-task.md",
     "output-formats.md",
 )

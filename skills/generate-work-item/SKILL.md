@@ -14,9 +14,8 @@ textbook.
 References (start at `../../common/workflows/generate-work-item.md`):
 
 - `../../common/workflows/generate-work-item.md` — type map, artifacts paths, Context7 protocol.
-- `../../common/templates/output-formats.md` — **uniform ticket body**.
-- `../../common/templates/` — **read-only shape contracts**. Validate every draft
-  against the matching template before presenting.
+- `../../references/ticket-structure.md` — standalone raw draft contract.
+- `../../common/templates/` — enriched and managed artifact templates, not the raw draft shape.
 - `../../common/specs/generate-work-item/` — spec forms written to `<artifacts>/Specs/`:
   - `spec-epic.md`, `spec-feature.md`, `spec-work-item.md`
 - `../../references/decomposition-rules.md` — hierarchy and parent rules.
@@ -105,9 +104,8 @@ Write to `<artifacts>/Specs/<prefix>-<kebab-slug>-spec.md`. Populate all section
 
 ## PHASE 4 — GENERATE DRAFT
 
-**Read `../../common/templates/output-formats.md` and the matching canonical contract
-first.** Every draft uses the **same** body shape (canonical templates are immutable — conform, do
-not modify):
+Read `../../references/ticket-structure.md` first. Every standalone raw draft uses the
+following body shape:
 
 - `# <Title>`
 - `[[Specs/<spec-basename>]]` wikilink under the title
@@ -125,6 +123,12 @@ Frontmatter uses `provider`, string `provider_id`, and string `parent_id` per `t
 Never emit legacy provider-specific identity fields.
 
 Present title, requirements, acceptance criteria, spec path, and draft path in chat.
+
+---
+
+Managed Epic, Feature, and User Story artifacts use locale-specific canonical templates and an
+item-local Definition of Done. This managed shape is separate from the raw standalone draft;
+existing raw drafts do not require enriched headings or a Definition of Done.
 
 ---
 

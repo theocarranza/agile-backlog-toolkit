@@ -25,6 +25,10 @@
 
 **{{PONTOS}} pontos** — Maior driver: Escopo={{ESCOPO}}, Incerteza={{INCERTEZA}}, Integrações={{INTEGRACOES}}, Dados={{DADOS}}, QA={{QA}}, Rollout={{ROLLOUT}} → {{PONTOS}} pontos
 
+## Definição de Pronto
+
+- [ ] {{DEFINICAO_DE_PRONTO_1}}
+
 ## 📄 Descrição Original
 
 {{DESCRICAO_ORIGINAL}}

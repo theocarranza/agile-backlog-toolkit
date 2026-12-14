@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Agile Workflow deterministic orchestrator")
     sub = parser.add_subparsers(dest="command")
 
+    sub.add_parser("managed-artifact", help="Shape or validate a tracker-managed artifact using JSON stdin/stdout")
+
     sub.add_parser("init", help="Scaffold .agentic/workflow_prompts mailbox")
 
     validate_p = sub.add_parser("validate", help="Validate an artifact draft (rule-based critic)")
@@ -98,6 +100,35 @@ def main(argv: list[str] | None = None) -> int:
     mcp_p = sub.add_parser("mcp", help="Run MCP stdio server")
 
     args = parser.parse_args(argv)
+    if args.command == "managed-artifact":
+        from .managed_artifact import shape_managed_artifact, validate_managed_artifact
+
+        try:
+            request = json.load(sys.stdin)
+            if not isinstance(request, dict):
+                raise ValueError("request must be an object")
+            operation = request.get("operation")
+            template = request.get("template")
+            if template is None:
+                item = request.get("item", {})
+                names = {"User Story": "user-story", "Feature": "feature", "Epic": "epic"}
+                kind = names.get(item.get("type")) if isinstance(item, dict) and isinstance(item.get("type"), str) else None
+                language = item.get("language") if isinstance(item, dict) else None
+                if kind is None or not isinstance(language, str) or language not in ("en", "pt-br"):
+                    raise ValueError("canonical template requires supported item type and language")
+                suffix = ".en" if language == "en" else ""
+                template = (Path(__file__).resolve().parent.parent / "common" / "templates" / f"canonical-{kind}{suffix}.md").read_text(encoding="utf-8")
+            if not isinstance(template, str):
+                raise ValueError("template must be a string")
+            functions = {"shape": shape_managed_artifact, "validate": validate_managed_artifact}
+            if not isinstance(operation, str) or operation not in functions:
+                raise ValueError("operation must be shape or validate")
+            result = functions[operation](request, template)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            result = {"ok": False, "errors": [str(exc)]}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+
     project_root = _project_root()
     skills_dir = Path(os.environ.get("ORCHESTRATOR_SKILLS_DIR", str(_default_skills_dir())))
     state_dir = _state_dir(project_root)
