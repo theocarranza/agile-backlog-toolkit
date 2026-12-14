@@ -34,6 +34,10 @@
 
 - {{DEPENDENCIA_1}}
 
+## Definição de Pronto
+
+- [ ] {{DEFINICAO_DE_PRONTO_1}}
+
 ## 📄 Descrição Original
 
 {{DESCRICAO_ORIGINAL}}

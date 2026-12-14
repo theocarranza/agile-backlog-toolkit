@@ -8,7 +8,11 @@ the right enricher section — do not invent alternate layouts.
 
 ## Canonical templates (read-only)
 
-Shape contracts are the sibling files in this directory — **do not edit** them:
+Enriched and managed templates are the sibling files in this directory. Managed Epic, Feature,
+and User Story artifacts include an item-local Definition of Done. The `.en.md` siblings provide
+the English managed shape. The pre-existing enriched draft validation remains unchanged; it does
+not require a Definition of Done in existing drafts. Standalone `generate-work-item` raw drafts
+follow `../../references/ticket-structure.md` and do not use these enriched headings:
 
 | Type | Template |
 | --- | --- |
@@ -17,7 +21,8 @@ Shape contracts are the sibling files in this directory — **do not edit** them
 | `user-story` | `canonical-user-story.md` |
 | `task` | `canonical-task.md` |
 
-Validate enriched output against the matching template before presenting.
+Use the matching template for new managed artifacts; validate standalone and legacy enriched
+drafts against their existing contracts.
 
 ## Routing table
 
@@ -70,3 +75,48 @@ Shape contracts: `canonical-*.md` (read-only; see above).
 
 When persisting to Azure DevOps or Linear, the enriched body becomes the provider item description
 in **Markdown** format.
+
+## Managed artifact integration
+
+A tracker can call `bin/agile-backlog-toolkit managed-artifact` with one JSON object on
+stdin. It returns one JSON object on stdout and does not write the artifact. For example:
+
+```json
+{
+  "operation": "shape",
+  "item": {
+    "id": 42,
+    "type": "User Story",
+    "title": "Sign in",
+    "state": "Ready",
+    "language": "en",
+    "fields": {"WHAT": "Sign in to the application."}
+  }
+}
+```
+
+`shape` returns `ok`, `errors`, `filename`, and `document` on success. `validate` takes the
+same item and template selection plus a `document` string, and returns `ok` and `errors`.
+Both return exit code 0 on success or 1 for a rejected request or failed validation. A caller
+must inspect the result before using it.
+
+Omit `template` to select the bundled canonical template for the item type and language
+(`en` or `pt-br`), or provide the selected template's Markdown as a string. `item.fields` maps
+field names to values; optional `aliases` maps template placeholder names to those field names.
+`required_fields` can name fields the caller requires; validation also checks their document
+content. Missing mapped values render as `@TODO`. The item ID may be a positive integer or a
+positive numeric string, including a zero-padded string.
+Optional `metadata_aliases` maps logical metadata fields to frontmatter keys. During a profile
+migration, supply the old mapping as `previous_metadata_aliases` and the new mapping as
+`metadata_aliases`, so shaping reads old keys and writes new ones.
+
+Supply imported material separately as `item.source` with `provenance` and `text` strings; it
+is preserved as quoted, untrusted source; changed source is appended while earlier source is
+retained. Use `existing_document` only for the trusted local
+artifact being reshaped, not as a way to import untrusted text. The caller is responsible for
+establishing that trust and matching the artifact to the tracker item. An optional `filename`
+preserves a valid existing filename; otherwise shaping derives one from the identity and title.
+
+The tracker retains ownership of identity allocation, state and lane policy, import matching,
+file writes and transactions, attachments, and permission to enter Done. Managed validation
+checks the artifact contract; it does not make the tracker's completion decision.

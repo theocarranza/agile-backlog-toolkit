@@ -10,13 +10,24 @@ COLLECT → INGEST → RESEARCH (Context7) → WRITE SPEC (blueprint) → GENERA
          └─ parent + attachment context
 ```
 
+## Standalone drafts and managed artifacts
+
+Standalone `generate-work-item` produces the raw draft described in the skill: title,
+requirements, and acceptance criteria. Its existing validation does not require enriched
+sections or a Definition of Done. Existing drafts do not need to be reshaped.
+
+Managed Epic, Feature, and User Story artifacts use the locale-specific canonical templates
+below and include an item-local Definition of Done. The English templates use the `.en.md`
+suffix; the default templates are pt-BR. Managed artifact shaping and validation are separate
+from standalone draft generation and do not change its contract.
+
 ## Type map
 
-| `work_item_type` | Spec blueprint | Ticket body |
+| `work_item_type` | Spec blueprint | Managed template |
 | --- | --- | --- |
-| `epic` | `../specs/generate-work-item/spec-epic.md` | `../templates/canonical-epic.md` |
-| `feature` | `../specs/generate-work-item/spec-feature.md` | `../templates/canonical-feature.md` |
-| `user-story` | `../specs/generate-work-item/spec-work-item.md` | `../templates/canonical-user-story.md` |
+| `epic` | `../specs/generate-work-item/spec-epic.md` | `../templates/canonical-epic.md` / `canonical-epic.en.md` |
+| `feature` | `../specs/generate-work-item/spec-feature.md` | `../templates/canonical-feature.md` / `canonical-feature.en.md` |
+| `user-story` | `../specs/generate-work-item/spec-work-item.md` | `../templates/canonical-user-story.md` / `canonical-user-story.en.md` |
 | `task` | `../specs/generate-work-item/spec-work-item.md` | `../templates/canonical-task.md` |
 
 Enrichment (emoji sections, drivers, host team format) is **`enrich-work-item`**, not this skill.
