@@ -19,7 +19,7 @@
       },
       "parent": {
         "type": "string",
-        "description": "Parent work item id or URL (Epic for Feature, Feature for Story, Story for Task)"
+        "description": "Optional Epic parent for Feature or Feature parent for Story; required Story parent for Task; omit for Epic"
       },
       "attachment": {
         "type": "string",

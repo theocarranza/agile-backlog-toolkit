@@ -40,7 +40,7 @@ Gather inputs **one at a time** via the host UI. Each step: brief purpose, requi
 | `title` | yes | Short work-item title |
 | `description` | yes | Problem statement or scope in the author's words |
 | `work_item_type` | yes | `epic` \| `feature` \| `user-story` \| `task` |
-| `parent` | when type ≠ epic | Parent id or Azure URL (Epic→Feature, Feature→Story) |
+| `parent` | only for Task | Immediate parent id or URL, if the work needs one |
 | `attachment` | no | Supporting doc URL or artifacts path |
 | `language` | no | `en` \| `pt-br`, default **pt-BR**. When omitted, follow the existing Locale rule (match
   `description`'s language) instead of forcing the default. |
@@ -52,12 +52,14 @@ Normalize the Agile type and immediate parent:
 | Input | Work item type | Parent required |
 | --- | --- | --- |
 | `epic` | Epic | no |
-| `feature` | Feature | Epic id |
-| `user-story` | User Story | Feature id |
+| `feature` | Feature | optional Epic id |
+| `user-story` | User Story | optional Feature id |
 | `task` | Task | User Story id |
 
-If `parent` is missing when required: STOP and ask once. If parent type mismatches hierarchy: STOP
-and report (see `decomposition-rules.md`).
+Choose the smallest work-item hierarchy that fits the work. Epic, Feature and User Story may stand alone;
+only Task requires a Story parent. Never invent an ancestor to satisfy a structural rule.
+If a Task has no parent, STOP and ask once. For any supplied parent, verify its expected type; STOP on
+a mismatch (see `decomposition-rules.md`).
 
 Resolve the artifacts path with `bin/agile-backlog-toolkit config --show`, which reads
 `.agile-backlog-toolkit/config.json` and falls back to older locations. See
@@ -119,7 +121,8 @@ Path: `<artifacts>/Tickets/Ready/<prefix>-<kebab-slug>.md` only — never artifa
 run a `work-item-prose` pass on `## Requisitos` and `## Critérios de Aceite` (glossary verification
 when locale is pt-BR).
 
-Frontmatter uses `provider`, string `provider_id`, and string `parent_id` per `ticket-structure.md`.
+Frontmatter uses `provider`, optional string `provider_id`, and string `parent_id` only when a parent
+exists, per `ticket-structure.md`.
 Never emit legacy provider-specific identity fields.
 
 Present title, requirements, acceptance criteria, spec path, and draft path in chat.
@@ -139,8 +142,8 @@ Silence is not approval.
 
 Then ask **where to persist** (if the user has not already chosen):
 
-1. **Azure DevOps** — create a native work item and parent relation.
-2. **Linear** — create an issue with `parentId` and its managed `agile:*` type label.
+1. **Azure DevOps** — create a native work item and parent relation if applicable.
+2. **Linear** — create an issue with `parentId` if applicable and its managed `agile:*` type label.
 3. **Local artifacts** — keep the neutral spec and draft only.
 4. **Chat only** — formatted markdown ready to copy.
 
@@ -178,7 +181,7 @@ Append checkpoint to open `Agent_Sessions/` record when the host keeps a session
 - **Spec before ticket** — PHASE 3 always runs; Context7 feeds the spec.
 - **Tickets/Ready only** for drafts.
 - **One gate** before persistence writes.
-- **Hierarchy invariants** — never link Story to Epic; always pass `type: "parent"` on link.
+- **Hierarchy invariants** — never link Story to Epic; when linking, pass `type: "parent"`.
 - **Hook-safe drafts** — valid frontmatter and filename per `ticket-structure.md`.
 - **Locale** — an explicit `language` input wins; otherwise match the language of `description` for
   section labels and body prose. Default pt-BR when neither gives a signal.

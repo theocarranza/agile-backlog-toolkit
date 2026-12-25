@@ -14,7 +14,7 @@ Epic
 
 - A **Story** is executable work that fits one sprint and yields exactly **1 Pull Request**.
   "Story" covers User Story, Bug, Tech Debt, Spike — same backlog rules.
-- A Story's parent is its **Feature**, never the Epic directly.
+- Epic, Feature and Story may be roots when the scope warrants it. If a Story has a parent, it is its **Feature**, never the Epic directly. Only Task requires a Story parent.
 
 ## The sizing rule (the core judgment)
 
@@ -51,7 +51,7 @@ Points size a Story; they are not a duration. For turning points into hours, see
 - [ ] Title states a clear objective (describe the need, not the solution; for Bugs, the defect).
 - [ ] Detailed description (behaviors, scenarios, technical specs, affected areas).
 - [ ] Story points set.
-- [ ] Linked to a Feature.
+- [ ] Root Story, or linked to the correct Feature when a parent exists.
 
 ## Parent-type branch
 

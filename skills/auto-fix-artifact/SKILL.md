@@ -68,11 +68,11 @@ Systematically address each FAIL and WARN result:
 
 ### a) STRUCTURAL Fixes
 - **Frontmatter:** Add missing `type:` keys, remove invalid `status:` keys.
-- **Filename:** Suggest/apply filename renames to match `^(\d+|tech-debt|bug|task|spike)-[a-z0-9-]+`.
+- **Filename:** Suggest/apply filename renames to match `^(\d+|epic|feature|story|tech-debt|bug|task|spike)-[a-z0-9-]+`.
 - **Body Sections:** Add missing required sections (e.g., `Contexto`, `Critérios de Aceite`, `Tarefas Técnicas`, etc.) with placeholder or derived content. 
 
 ### b) HIERARCHY Fixes
-- If parent is missing or wrong type, ask the user to provide a valid parent ID or search Azure DevOps to find a suitable parent feature/epic.
+- If a Task lacks a parent or a supplied parent has the wrong type, ask for the correct parent. A root Epic, Feature or Story does not need a parent.
 - Create parent links if the artifact is in Azure.
 
 ### c) CONTENT Fixes

@@ -95,7 +95,7 @@ The traps this skill exists to prevent — encoded as checkable assertions, not 
 
 ### Artifacts hooks (preflight before DRAFT)
 - Frontmatter: `type:` required; `status:` forbidden in `Tickets/`.
-- Filename regex: `^(\d+|tech-debt|bug|task|spike)-[a-z0-9-]+`, lowercase. Use the parent
+- Filename regex: `^(\d+|epic|feature|story|tech-debt|bug|task|spike)-[a-z0-9-]+`, lowercase. Use the parent
   Feature id as prefix until Azure assigns the real id, then rename.
 
 ### Content hygiene (applied in DRAFT/ENRICH)

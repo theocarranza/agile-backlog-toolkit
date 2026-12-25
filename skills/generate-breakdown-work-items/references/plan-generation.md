@@ -31,12 +31,12 @@ Determine `work_item_type`:
 
 ### User Story ingest (required reads)
 
-Always load **both** before drafting the plan:
+Load the Story and any existing Feature parent before drafting the plan:
 
-1. **Parent Feature body**
+1. **Parent Feature body**, if the Story has one
    - Azure: follow `System.Parent` / parent relation; `wit_get_work_item` on the Feature id
    - Artifacts: `parent_id_artifacts path`, `parent_id`, or Features/ path from frontmatter / links
-   - If parent Feature cannot be resolved: STOP and ask once for the Feature id or artifacts path
+   - If a supplied parent Feature cannot be resolved: STOP and ask once for the Feature id or artifacts path
 2. **User Story body** — title, description/sections, assignee when present
 
 Capture a normalized record:
@@ -57,7 +57,7 @@ Capture a normalized record:
     title: string
     body: string
     provider_id: number | null
-  }
+  } | null  // null for a standalone Story
   language: "en" | "pt-BR" | "other:<text>"   // from intake
   destination: ...                           // from intake (unused until persist)
 }

@@ -195,3 +195,28 @@ class TestReflection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestProportionateHierarchy(unittest.TestCase):
+    def test_root_story_valid_after_publication(self) -> None:
+        artifact = replace(ingest_from_text(RAW_GENERATE_STORY, filename="6869-login-form-validation"),
+                           parent_id=None, source="azure", provider_id="6869")
+        results = validate_artifact(artifact, hierarchy_parent_is_feature=False)
+        self.assertEqual(outcome_from_results(results), "PASS")
+        self.assertTrue(any(r.name == "hierarchy-story-root" and r.result == "PASS" for r in results))
+
+    def test_linked_story_still_requires_feature(self) -> None:
+        artifact = replace(ingest_from_text(RAW_GENERATE_STORY, filename="6869-login-form-validation"),
+                           source="azure", provider_id="6869")
+        results = validate_artifact(artifact, hierarchy_parent_is_feature=False)
+        self.assertEqual(outcome_from_results(results), "FAIL")
+
+    def test_root_task_fails_even_before_publication(self) -> None:
+        artifact = replace(ingest_from_text(RAW_GENERATE_STORY, filename="6869-login-form-validation"),
+                           type="Task", parent_id=None, provider_id=None)
+        results = validate_artifact(artifact)
+        self.assertTrue(any(r.name == "hierarchy-task-parent-required" and r.result == "FAIL" for r in results))
+
+    def test_root_draft_filenames(self) -> None:
+        from orchestrator_core.ingest import FILENAME_RE
+        self.assertTrue(all(FILENAME_RE.fullmatch(name) for name in
+                            ("epic-weekly-routines", "feature-weekly-chores", "story-weekly-chores")))

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Permit standalone Epics, Features and User Stories without artificial ancestors. Require a Story parent for Tasks and keep existing immediate-parent type rules when a parent is supplied.
+
 ## [0.13.0] - 2026-12-14
 
 ### Added
