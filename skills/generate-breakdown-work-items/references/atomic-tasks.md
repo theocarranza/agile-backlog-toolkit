@@ -139,7 +139,10 @@ the assignee's remaining hours, STOP and ask as above.
 
 ## Persist (PHASE 4)
 
-Write only the selected Tasks to intake `destination`.
+Write only the selected Tasks to intake `destination`. On every destination, include
+the same leading Markdown `task_role:` metadata in each persisted Task description:
+`delivery`, `staging`, `review`, or `breakdown`. Preserve it when enriching or
+saving the Task to a tracker. The tracker title is for the person, not role detection.
 
 ### Filesystem / artifacts path
 
@@ -152,6 +155,9 @@ When `destination` is `filesystem` or `both`:
    `^(\d+|epic|feature|story|tech-debt|bug|task|spike)-[a-z0-9-]+`.
 3. Frontmatter: `type: ticket`, `work_item_type: Task`, parent Story ref, `language`, no `status:`
    key in Tickets/ (lifecycle note for Breakdown Done can live in the body: `State: Done`).
+   Declare exactly one `task_role:` scalar for every Task: `delivery` for acceptance-criteria
+   work, `staging`, `review`, or `breakdown` for the three workflow Tasks. Keep this role
+   independent of the Task title or language. Operational Tasks do not invent product requirement IDs.
 4. Body: title heading + short description (WHAT for this atomic unit) + link/ref to `plan_path`
    and parent Story.
 

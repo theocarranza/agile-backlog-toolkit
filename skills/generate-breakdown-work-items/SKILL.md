@@ -106,7 +106,7 @@ Read `./references/atomic-tasks.md` § Task list construction.
 
 1. Refuse to continue unless `plan_path` exists on disk.
 2. Split the saved plan into atomic, testable Tasks (one ≈ one atomic commit).
-3. Always append **Staging**, then **Review**, then **Breakdown** last.
+3. Always append **Staging**, then **Review**, then **Breakdown** last. Declare `task_role: delivery`, `staging`, `review`, or `breakdown` in each Task’s leading metadata as specified in the native atomic-tasks reference.
 4. Breakdown: assignee = Story assignee; state = Done.
 5. Present the proposed Task list as a variant multi-select (`all`, `other…`, `Recommended` per
    `intake-ux.md`) and WAIT for selection before PHASE 4.
