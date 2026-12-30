@@ -5,9 +5,9 @@ All skills work with the same artifact fields:
 - `work_item_type`: `Epic`, `Feature`, `User Story`, or `Task`.
 - `provider`: `local`, `azure-devops`, or `linear`.
 - `provider_id`: provider-issued identifier as a string. Omit before creation.
-- `parent_id`: immediate parent identifier as a string. Omit for Epics.
+- `parent_id`: immediate parent identifier as a string. Omit for root Epics, Features and Stories; required for Tasks.
 
-Hierarchy is always Epic -> Feature -> User Story -> Task.
+The permitted immediate links are Epic -> Feature -> User Story -> Task. Epic, Feature and Story may be roots; Task requires a Story.
 
 ## Local
 
@@ -20,7 +20,7 @@ ID as a string in `provider_id`. Never write Azure-specific identity keys to loc
 
 ## Linear
 
-Create all four levels as issues. Pass the immediate parent as `parentId`. Apply exactly one managed
+Create all four levels as issues. Pass the immediate parent as `parentId` only if one exists. Apply exactly one managed
 type label: `agile:epic`, `agile:feature`, `agile:user-story`, or `agile:task`. Linear Projects are
 not Agile Epics. After creation, store the issue identifier in `provider_id`.
 

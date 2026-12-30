@@ -78,8 +78,8 @@ Read `./references/plan-generation.md` § PHASE 1.
 
 1. Resolve `work_item_ref` to a work item (Azure id/url or artifacts path/filesystem path).
 2. If type is **Feature** or **Epic**: go to PHASE 5 (fan-out). Do not draft a parent-level plan.
-3. If type is **User Story**: read the **parent Feature body** and the **Story body** before any
-   plan drafting. STOP if the Feature cannot be resolved or if acceptance criteria are missing.
+3. If type is **User Story**: read the **Story body** and, if it has a Feature parent, the **parent Feature body** before any
+   plan drafting. STOP if a supplied Feature cannot be resolved or if acceptance criteria are missing.
 4. Extract `acceptance_criteria` **verbatim** (en/pt-BR section labels per
    `../../references/ticket-structure.md`). Never invent or rewrite ACs.
 
@@ -106,7 +106,7 @@ Read `./references/atomic-tasks.md` § Task list construction.
 
 1. Refuse to continue unless `plan_path` exists on disk.
 2. Split the saved plan into atomic, testable Tasks (one ≈ one atomic commit).
-3. Always append **Staging**, then **Review**, then **Breakdown** last.
+3. Always append **Staging**, then **Review**, then **Breakdown** last. Declare `task_role: delivery`, `staging`, `review`, or `breakdown` in each Task’s leading metadata as specified in the native atomic-tasks reference.
 4. Breakdown: assignee = Story assignee; state = Done.
 5. Present the proposed Task list as a variant multi-select (`all`, `other…`, `Recommended` per
    `intake-ux.md`) and WAIT for selection before PHASE 4.

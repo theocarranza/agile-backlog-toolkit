@@ -4,7 +4,7 @@ Blank form for specs written to **`<artifacts>/Specs/`** before the User Story t
 
 ## Artifacts filename
 
-`<parent-feature-id>-<kebab-slug>-spec.md`
+`[<parent-feature-id>-]<kebab-slug>-spec.md`
 
 ## Frontmatter
 
@@ -12,7 +12,7 @@ Blank form for specs written to **`<artifacts>/Specs/`** before the User Story t
 ---
 type: spec
 work_item_type: User Story
-ticket: <parent-feature-id>
+ticket: <parent-feature-id or null for root Story>
 area: <kebab-area>
 stack: [<from-context7>]
 tags: [spec, user-story]

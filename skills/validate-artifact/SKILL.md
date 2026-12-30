@@ -89,7 +89,7 @@ No check halts sibling or subsequent checks on failure. Collect all findings.
 **Local draft only:**
 - `frontmatter-type-present` — FAIL if `type:` key absent from frontmatter.
 - `frontmatter-status-absent` — FAIL if `status:` key present in frontmatter.
-- `filename-regex` — FAIL if filename does not match `^(\d+|tech-debt|bug|task|spike)-[a-z0-9-]+`.
+- `filename-regex` — FAIL if filename does not match `^(\d+|epic|feature|story|tech-debt|bug|task|spike)-[a-z0-9-]+`.
   If source is Azure (no filename): emit SKIP.
 
 **All sources:**
@@ -99,16 +99,16 @@ No check halts sibling or subsequent checks on failure. Collect all findings.
 
 ### b) HIERARCHY
 
-If `parent_id` is null where a parent is required: emit `WARN hierarchy-skipped-no-parent-id` and skip
-this entire category.
+A root Epic, Feature or Story is valid; do not look up a nonexistent parent. A Task without a Story
+parent fails `hierarchy-task-parent-required`. For an existing parent, verify its type.
 
 **User Story:**
 1. `wit_get_work_item(id=artifact.parent_id)`. Assert `System.WorkItemType == "Feature"`.
-2. Check `hierarchy-story-parent-is-feature` — FAIL if parent is Epic or missing.
+2. Check `hierarchy-story-parent-is-feature` — FAIL if a supplied parent is not a Feature.
 
 **Feature:**
 1. `wit_get_work_item(id=artifact.parent_id)`. Assert `System.WorkItemType == "Epic"`.
-2. Check `hierarchy-feature-parent-is-epic` — FAIL if missing or wrong type.
+2. Check `hierarchy-feature-parent-is-epic` — FAIL if a supplied parent has the wrong type.
 
 **Epic:**
 1. Fetch children via `search_workitem` or relations from the ingested item.
@@ -140,7 +140,7 @@ continue. Do not abort the run.
 - `dor-title-clear` — assert title non-empty and word count > 5. FAIL if not met.
 - `dor-description-present` — assert body / description non-empty. FAIL if not met.
 - `dor-story-points-set` *(User Story only)* — assert `story_points > 0`. FAIL if not met.
-- `dor-linked-to-feature` *(User Story only)* — reuse result of `hierarchy-story-parent-is-feature`;
+- `dor-valid-root-story` for a standalone Story, otherwise `dor-linked-to-feature` — reuse the matching hierarchy result;
   no extra MCP call. FAIL if that check failed or was skipped.
 
 ---

@@ -23,7 +23,7 @@
     {
       "if": {
         "properties": {
-          "work_item_type": {"enum": ["Feature", "User Story", "Task"]}
+          "work_item_type": {"const": "Task"}
         }
       },
       "then": {"required": ["parent_id"]}

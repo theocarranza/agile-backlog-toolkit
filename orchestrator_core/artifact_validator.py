@@ -355,7 +355,13 @@ def validate_artifact(
                 )
             )
 
-    if record.source == "file" and not record.provider_id:
+    if artifact_type == "Task" and record.parent_id is None:
+        results.append(CheckResult("hierarchy-task-parent-required", "FAIL", "Task requires a Story parent", "HIERARCHY"))
+        hierarchy_story_ok = None
+    elif artifact_type == "User Story" and record.parent_id is None:
+        results.append(CheckResult("hierarchy-story-root", "PASS", "Standalone Story", "HIERARCHY"))
+        hierarchy_story_ok = True
+    elif record.source == "file" and not record.provider_id:
         results.append(
             CheckResult(
                 "hierarchy-skipped-no-provider-id",
@@ -503,7 +509,7 @@ def validate_artifact(
             dor_detail = "hierarchy check skipped"
         results.append(
             CheckResult(
-                "dor-linked-to-feature",
+                "dor-valid-root-story" if record.parent_id is None else "dor-linked-to-feature",
                 dor_link,
                 dor_detail,
                 "DoR",
