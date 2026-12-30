@@ -67,7 +67,7 @@ class TestAzureMcpLaunch(unittest.TestCase):
 
     def test_install_failure_degrades_to_none(self):
         """A failed npm install falls back to npx rather than aborting the installer."""
-        with patch("scripts.install.azure_mcp_entrypoint", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.install.AZURE_MCP_HOME", Path(tmp)), patch("scripts.install.azure_mcp_entrypoint", return_value=None):
             with patch("scripts.install.subprocess.run", side_effect=OSError("boom")):
                 self.assertIsNone(ensure_azure_mcp_installed(npm_path="/usr/bin/npm", quiet=True))
 

@@ -69,6 +69,12 @@ work-item bodies, write the Artifacts, or call Azure write APIs in this phase.
 ```
 
 On confirmation, proceed to PHASE 1.
+When delegated by native `refine-backlog`, reuse the already accepted Story reference,
+destination, and language. Announce the intake rather than requesting confirmation of the
+same choices again. A materially changed scope or destination still requires a new decision.
+The inspector supplies any existing plan and Task paths. Reconcile them before creating
+anything: use an existing plan in place, retain every valid selected Task, and create only
+missing approved Task paths. Do not regenerate an existing Story or construct a parallel plan.
 
 ---
 
@@ -92,6 +98,8 @@ Read `./references/plan-generation.md` § PHASE 2.
 1. Draft a plan that **addresses every** acceptance-criteria entry.
 2. Write it to `<artifacts>/Implementation_Plans/YYYY-MM-DD-<story-slug>.md` with the frontmatter
    contract in `plan-generation.md`.
+   If an exact linked plan already exists, reuse and reconcile that file; no numbered copy
+   merely because this is a new session.
 3. Re-read the file; record `plan_path` on the run context; present path + summary.
 4. **Do not create Tasks** in this phase. If PHASE 3 is invoked without a saved `plan_path` on
    disk → STOP: "Implementation Plan not saved; refusing Task creation."
@@ -110,6 +118,11 @@ Read `./references/atomic-tasks.md` § Task list construction.
 4. Breakdown: assignee = Story assignee; state = Done.
 5. Present the proposed Task list as a variant multi-select (`all`, `other…`, `Recommended` per
    `intake-ux.md`) and WAIT for selection before PHASE 4.
+   Present the plan and its Task selection together. For composite refinement, explicitly
+   ask whether approval includes in-place enrichment of the selected Tasks. Carry that
+   same approval forward rather than asking it again. When the existing plan already
+   contains its approved `task_refs`, use them; only present a new proposal for changed scope.
+   Save the selected exact Task paths and roles in the same plan before creating any Task.
 
 ---
 
@@ -118,6 +131,9 @@ Read `./references/atomic-tasks.md` § Task list construction.
 Read `./references/atomic-tasks.md` § Persist.
 
 1. Write selected Tasks to intake `destination` (`filesystem`, `azure`, or `both`).
+   In local mode, retain existing selected files unchanged, persist the same
+   `parent_id`, and set each Task's `plan_ref` to the exact existing plan path. Never
+   overwrite an already enriched Task or a file with conflicting identity.
 2. Attach every Task as a **child of the User Story** (Azure: `wit_add_child_work_items` or
    create + link `type: "parent"`; artifacts path: parent Story ref in frontmatter).
 3. Update Breakdown assignee/state; read-back assert parent + Done.

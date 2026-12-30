@@ -82,6 +82,15 @@ class ProjectConfig:
         needed = list(self.REQUIRED_AZURE) + (["team"] if require_team else [])
         return [key for key in needed if not getattr(self.azure, key)]
 
+    def missing_for_provider(self, *, require_team: bool = False) -> list[str]:
+        """Report prerequisites of the selected destination only."""
+        azure = [f"azure.{key}" for key in self.missing(require_team=require_team)]
+        linear = [] if self.linear.team else ["linear.team"]
+        local = [] if self.artifacts_path else ["artifacts_path"]
+        return {"local": local, "azure": azure, "linear": linear, "both": azure + linear}.get(
+            self.provider_mode, ["provider_mode"]
+        )
+
     @property
     def azure_ready(self) -> bool:
         return not self.missing()
@@ -107,6 +116,9 @@ class ProjectConfig:
         if not updates:
             return self
         return replace(self, azure=replace(self.azure, **updates))
+
+    def with_linear(self, *, team: str | None = None) -> ProjectConfig:
+        return replace(self, linear=LinearConfig(team=team)) if team else self
 
     def with_artifacts_path(self, path: str | None) -> ProjectConfig:
         return replace(self, artifacts_path=path) if path else self
@@ -188,7 +200,7 @@ def load_project_config(project_root: Path) -> ProjectConfig:
     root = Path(project_root)
     sources: list[str] = []
     artifacts = org = project = team = process = linear_team = None
-    provider_mode = "local"
+    provider_mode = None
 
     data = _read_json(config_path(root))
     if data:
@@ -208,6 +220,7 @@ def load_project_config(project_root: Path) -> ProjectConfig:
     manifest = _read_json(root / INSTALL_MANIFEST)
     if manifest:
         sources.append(INSTALL_MANIFEST)
+        provider_mode = provider_mode or _str_or_none(manifest.get("provider_mode"))
         org = org or _str_or_none(manifest.get("azure_devops_org"))
         project = project or _str_or_none(manifest.get("azure_project"))
         team = team or _str_or_none(manifest.get("azure_team"))
@@ -239,7 +252,7 @@ def load_project_config(project_root: Path) -> ProjectConfig:
             process=overrides["process"] or process,
         ),
         linear=LinearConfig(team=linear_team),
-        provider_mode=provider_mode,
+        provider_mode=provider_mode or "local",
         sources=tuple(sources),
     )
 

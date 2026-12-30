@@ -214,7 +214,7 @@ class OrchestratorEngine:
 
     def evaluate_file(self, file_path: Path, *, skill_name: str = "validate-artifact") -> tuple[bool, str]:
         record = ingest_file(file_path)
-        results = validate_artifact(record)
+        results = validate_artifact(record, state_dir=self.state_dir)
         report = format_terminal_report(record, results)
         critiques = critiques_from_results(results)
         has_failures = any(r.result == "FAIL" for r in results)

@@ -9,8 +9,9 @@ the right enricher section — do not invent alternate layouts.
 ## Canonical templates (read-only)
 
 Enriched and managed templates are the sibling files in this directory. Managed Epic, Feature,
-and User Story artifacts include an item-local Definition of Done. The `.en.md` siblings provide
-the English managed shape. The pre-existing enriched draft validation remains unchanged; it does
+and User Story artifacts include an item-local Definition of Done. Their `.en.md` siblings provide
+the English managed shape. Task uses the canonical five-section contract
+(`canonical-task.md` in pt-BR, `canonical-task.en.md` in English). The enriched draft contract does
 not require a Definition of Done in existing drafts. Standalone `generate-work-item` raw drafts
 follow `../../references/ticket-structure.md` and do not use these enriched headings:
 
@@ -52,12 +53,21 @@ optional `## 📎 Anexos / Referências`, `## 📄 Descrição Original`
 
 ## Task sections (from enricher)
 
-`## 🎯 Resultado`, `## 🔧 Trabalho`, `## ✅ Verificação`, `## 📄 Descrição Original`
+`## 🎯 O quê`, `## 📋 Comportamento esperado`, `## ✅ Critérios de Aceite`,
+`## 🔧 Notas Técnicas`, `## 📄 Descrição Original`
+
+English: `## 🎯 What`, `## 📋 Expected Behavior`, `## ✅ Acceptance Criteria`,
+`## 🔧 Technical Notes`, `## 📄 Original Description`.
+
+For a refinement delivery Task, the current acceptance section traces the verbatim
+Story criteria it addresses and supplies its own observable checks; that trace is not
+permission to broaden the atomic Task or proof of semantic coverage on its own.
 
 ## Quality gates (all types)
 
 - Run enricher **Checklist de Auto-Revisão** before presenting.
-- Omit empty or inapplicable sections.
+- Do not invent content. Required enriched sections must contain meaningful content;
+  omit only optional, inapplicable sections.
 - ASCII diagrams in Comportamento esperado or Notas Técnicas when the enricher calls for them.
 - Story points: 6-driver MAX heuristic from `decomposition-rules.md` in `## 📊 Complexidade`.
 

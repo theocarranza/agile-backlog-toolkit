@@ -1,10 +1,13 @@
 # Audit Checklist (Phase 7)
 
-Run AFTER all Stories are created and structurally verified. Retrieve each work item **fresh from
-Azure** (not the local draft) — the draft is what you meant to send; the Azure item is what landed.
+Run AFTER the selected Stories are saved and structurally verified. Read the actual work items
+fresh from the chosen destination. In local mode, re-read each exact Markdown file and resolve
+its project-relative (or configured external artifacts root) parent reference. For Azure DevOps
+or Linear, read the created item and its parent through that provider's native read operation;
+the draft is what you meant to send, the provider item is what landed.
 
 ## a) Fidelity
-- [ ] The Azure description matches the approved enriched draft (no truncation, no MCP re-encoding).
+- [ ] The persisted description matches the approved enriched draft (no truncation, duplication or re-encoding).
 - [ ] ASCII diagrams render intact.
 - [ ] Story points and tags persisted.
 
@@ -21,7 +24,7 @@ For each Story:
 - [ ] Clear-objective title.
 - [ ] Detailed description.
 - [ ] Story points set.
-- [ ] Parented to the Feature.
+- [ ] For decomposed Stories, linked to the exact intended Feature; a legitimate standalone Story has no parent.
 
 ## Outcome
 - All pass → report the coverage map and stop.

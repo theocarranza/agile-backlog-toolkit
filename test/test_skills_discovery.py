@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_ROOT = ROOT / "skills"
 EXPECTED = (
+    "refine-backlog",
     "decompose-backlog",
     "validate-artifact",
     "auto-fix-artifact",

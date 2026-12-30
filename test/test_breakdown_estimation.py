@@ -303,6 +303,13 @@ class TestRoleWeights(unittest.TestCase):
         self.assertEqual(hours["Breakdown"], 0.0)
         self.assertEqual(hours["Wire it"], estimate.total_hours)
 
+    def test_declared_role_overrides_display_title(self):
+        tasks = [TaskInput("1", "Review existing implementation", task_role="delivery"),
+                 TaskInput("2", "Record planning completion", task_role="breakdown")]
+        estimate = estimate_breakdown("US-1", 3.0, tasks)
+        self.assertEqual(estimate.tasks[0].hours, estimate.total_hours)
+        self.assertEqual(estimate.tasks[1].hours, 0)
+
     def test_staging_and_review_are_lighter_than_implementation(self):
         """Bracketing tasks take a smaller share than the work itself."""
         tasks = [TaskInput("1", "Wire it"), TaskInput("2", "Staging"), TaskInput("3", "Review")]
@@ -350,6 +357,7 @@ class TestEstimateBreakdownHandler(unittest.TestCase):
             )
 
     BASE = {
+        "provider": "azure",
         "story_id": "US-1",
         "story_points": 5,
         "tasks": [
@@ -372,6 +380,13 @@ class TestEstimateBreakdownHandler(unittest.TestCase):
         self.assertTrue(result["estimated"])
         paths = {f for op in result["write_ops"] for f in op["fields"]}
         self.assertIn("/fields/Microsoft.VSTS.Scheduling.RemainingWork", paths)
+
+    def test_local_estimate_proposes_only_local_fields(self):
+        result = self._run(dict(self.BASE, provider="local"))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["provider"], "local")
+        self.assertEqual({key for op in result["write_ops"] for key in op["fields"]}, {"effort_hours"})
+        self.assertNotIn("102", {op["item_id"] for op in result["write_ops"]})
 
     def test_new_zero_hour_task_is_not_written(self):
         """A Breakdown marker that never had hours needs no write."""

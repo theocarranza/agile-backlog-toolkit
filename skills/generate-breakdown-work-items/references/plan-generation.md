@@ -107,7 +107,9 @@ never create a directory structure the user did not ask for.
 
 - Date: run date (UTC or local host date, consistent within the run)
 - `story-slug`: kebab-case from story title or id (`12345-intake-selection-ux`)
-- If a file already exists for the same story today: append `-2`, `-3`, … — do not overwrite without asking
+- If a uniquely linked file already exists for the same Story: reuse that file. Reconcile
+  its coverage and selected Tasks; never append a numeric suffix simply because work was
+  interrupted. If multiple existing plans refer to the Story, resolve the conflict first.
 
 **Frontmatter:**
 
@@ -123,6 +125,18 @@ status: draft
 created: YYYY-MM-DD
 ---
 ```
+
+For local refinement, once the user chooses the Task set, record the exact approved Task
+paths as an inline YAML `task_refs: ["AI_Codex/Tickets/Ready/task-example.md", ...]`
+list in this same plan, plus a human-readable selected Task list (title, role, scope and
+path). Paths are project-relative, or absolute inside the explicitly configured external
+artifact root. An explicit decision to exclude a default operational role is recorded as
+`excluded_task_roles: [staging]` (role names, not titles). Omit that field if no default
+was excluded. This is the plan's selected delivery scope, not a separate workflow checkpoint.
+Save this selection **before** creating the Tasks; a later invocation can recover missing
+selected files from the same plan without guessing or creating duplicates. A pre-existing
+legacy plan without a selection must be reconciled with its existing linked Tasks and
+verified coverage; reuse the same file and previously accepted choices.
 
 `status` is allowed here (Implementation_Plans is not Tickets/). Prefer `draft` until the user
 accepts the plan; set `active` after confirmation if the host wants a gate.

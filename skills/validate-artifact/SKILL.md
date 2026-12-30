@@ -31,7 +31,7 @@ Determine source from the argument:
 
 **If local draft (file path argument):**
 1. Read the markdown file. Parse frontmatter: extract `work_item_type`, `parent_id`,
-   `provider_id`, `story_points`. Parse body: identify sections by emoji + label headings.
+   `provider_id`, `story_points`. Parse body: identify raw or enriched format using the declared type and language. Never count preserved Original Description headings as new sections.
 2. Derive artifact type from `work_item_type` frontmatter value.
 
 **If Azure ID (numeric argument):**
@@ -93,14 +93,18 @@ No check halts sibling or subsequent checks on failure. Collect all findings.
   If source is Azure (no filename): emit SKIP.
 
 **All sources:**
-- If User Story: check each of the 7 required sections present in body.
-  Emit `body-section-missing: <section name>` FAIL for each absent section.
-- If Feature or Epic: check title non-empty AND description non-empty. FAIL if either absent.
+- Raw generated Epics/Features/Stories: check plain requirements, checkbox acceptance criteria
+  and linked spec. A raw Task may contain a short description. Raw-format PASS is not enrichment.
+- Enriched items: check the type-specific canonical section contract in the declared language,
+  section order and actual content. The Original Description is a verbatim tail.
 
 ### b) HIERARCHY
 
 A root Epic, Feature or Story is valid; do not look up a nonexistent parent. A Task without a Story
-parent fails `hierarchy-task-parent-required`. For an existing parent, verify its type.
+parent fails `hierarchy-task-parent-required`. For an existing parent, verify its type. For local
+items resolve the exact project-relative Markdown path from `parent_id` (or an explicitly configured
+external artifacts location), never a remote lookup. Missing or wrong-type local parents FAIL.
+For remote items use the selected provider’s parent relation.
 
 **User Story:**
 1. `wit_get_work_item(id=artifact.parent_id)`. Assert `System.WorkItemType == "Feature"`.
@@ -137,11 +141,11 @@ continue. Do not abort the run.
 
 ### d) DoR (Definition of Ready)
 
-- `dor-title-clear` — assert title non-empty and word count > 5. FAIL if not met.
+- `dor-title-clear` — assert title non-empty; do not impose a minimum word count. FAIL if not met.
 - `dor-description-present` — assert body / description non-empty. FAIL if not met.
 - `dor-story-points-set` *(User Story only)* — assert `story_points > 0`. FAIL if not met.
 - `dor-valid-root-story` for a standalone Story, otherwise `dor-linked-to-feature` — reuse the matching hierarchy result;
-  no extra MCP call. FAIL if that check failed or was skipped.
+  no extra MCP call. FAIL if that check failed. Remote checks skipped because a provider is unavailable are not verified.
 
 ---
 

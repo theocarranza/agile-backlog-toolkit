@@ -16,8 +16,8 @@ date: <YYYY-MM-DD>
 type: ticket            # REQUIRED — the frontmatter hook rejects drafts missing `type`
 work_item_type: <Epic|Feature|User Story|Task>
 provider: <local|azure-devops|linear>
-provider_id: "<provider identifier; omit before provider creation>"
-parent_id: "<immediate parent identifier; omit for a root Epic, Feature or Story; required for Task>"
+provider_id: "<remote provider identifier; omit for local and before remote creation>"
+parent_id: "<project-relative Markdown path for local; remote identifier otherwise; omit for root Epic, Feature or Story>"
 story_points: <number>  # REQUIRED for User Story — the validator fails a draft without it
 effort_hours: <number>  # optional — estimated duration; omit when nobody has estimated it
 activity: Development   # optional — capacity activity bucket (Azure `Microsoft.VSTS.Common.Activity`)
@@ -41,6 +41,11 @@ Regex: `^(\d+|epic|feature|story|tech-debt|bug|task|spike)-[a-z0-9-]+`, all lowe
 
 Until a provider assigns the real id, prefix with the immediate parent id (for example,
 `6868-us1-...`) or, for a root item, use `epic-`, `feature-` or `story-` plus the slug. After creation, rename with the provider identifier and set `provider_id`.
+For local items, retain the type-and-slug filename (including child `feature-`, `story-`, and
+`task-` paths). Set each child’s `parent_id` to the exact project-relative path of its immediate
+parent Markdown file. Do not add `provider_id` to local items. For the artifact-driven entry, the
+approved child split uses the parent’s inline `child_refs` list of exact project-relative Markdown
+paths. This records the work item’s scope, not a separate workflow checkpoint.
 Provider identifiers and `parent_id` are strings. Legacy keys `azure_id`, `parent_feature`, and
 `parent_epic` are invalid.
 

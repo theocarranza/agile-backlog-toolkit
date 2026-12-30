@@ -39,6 +39,55 @@ ENRICH_FEATURE_SECTIONS = (
     "📄 Descrição Original",
 )
 
+GENERATE_SECTIONS_BY_LANGUAGE = {
+    "pt-br": GENERATE_WORK_ITEM_SECTIONS,
+    "en": ("Requirements", "Acceptance Criteria"),
+}
+EPIC_SECTIONS_BY_LANGUAGE = {
+    "pt-br": ENRICH_EPIC_SECTIONS,
+    "en": (
+        "🎯 Strategic Vision", "📊 Business Problem", "🎯 Strategic Objectives",
+        "📈 Success Metrics (KPIs/OKRs)", "📦 Strategic Scope",
+        "🔧 Areas/Projects Involved", "🔗 Strategic Dependencies and Risks",
+        "📄 Original Description",
+    ),
+}
+FEATURE_SECTIONS_BY_LANGUAGE = {
+    "pt-br": ENRICH_FEATURE_SECTIONS,
+    "en": ("🎯 Objective", "📦 Scope", "✅ Success Criteria",
+           "🔧 Areas/Modules Involved", "📄 Original Description"),
+}
+TASK_SECTIONS_BY_LANGUAGE = {
+    lang: tuple(labels[key] for key in (
+        "what", "expected_behavior", "acceptance_criteria", "technical_notes", "original_description"
+    ))
+    for lang, labels in SECTION_LABELS_BY_LANGUAGE.items()
+}
+ORIGINAL_LABELS = tuple(labels["original_description"] for labels in SECTION_LABELS_BY_LANGUAGE.values())
+
+
+def original_description(body: str, label: str) -> str:
+    match = re.search(rf"(?m)^##[ \t]+{re.escape(label)}[ \t]*$", body)
+    return body[match.end():].strip() if match else ""
+
+
+def enriched_headings(body: str) -> list[str]:
+    """Headings in the new body, never in its preserved Original Description."""
+    result = []
+    for heading in _extract_h2_headings(body):
+        result.append(heading)
+        if heading in ORIGINAL_LABELS:
+            break
+    return result
+
+
+def enriched_content(body: str, label: str) -> str:
+    if label in ORIGINAL_LABELS:
+        return original_description(body, label)
+    prefix = re.split(r"(?m)^##[ \t]+(?:" + "|".join(map(re.escape, ORIGINAL_LABELS)) + r")[ \t]*$", body)[0]
+    return _section_content(prefix, label)
+
+
 ENRICH_USER_STORY_REQUIRED = (
     "🎯 O quê",
     "💡 Por quê",
@@ -96,7 +145,7 @@ def _extract_bold_sections(body: str) -> list[str]:
 
 
 def _sections_in_order(body: str, required: tuple[str, ...]) -> FormatValidationResult:
-    headings = _extract_h2_headings(body)
+    headings = enriched_headings(body)
     errors: list[str] = []
     missing = [s for s in required if s not in headings]
     if missing:
@@ -115,7 +164,7 @@ def _section_content(body: str, label: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-def validate_generate_work_item_body(body: str) -> FormatValidationResult:
+def validate_generate_work_item_body(body: str, *, language: str = DEFAULT_LANGUAGE) -> FormatValidationResult:
     """Uniform raw ticket body for epic, feature, and user-story."""
     errors: list[str] = []
     headings = _extract_headings(body)
@@ -130,58 +179,75 @@ def validate_generate_work_item_body(body: str) -> FormatValidationResult:
         errors.append("missing [[Specs/<basename>]] wikilink")
 
     h2_labels = _extract_h2_headings(body)
-    for section in GENERATE_WORK_ITEM_SECTIONS:
+    raw_sections = GENERATE_SECTIONS_BY_LANGUAGE.get(language, GENERATE_WORK_ITEM_SECTIONS)
+    for section in raw_sections:
         if section not in h2_labels:
             errors.append(f"missing section: ## {section}")
 
-    order_result = _sections_in_order(body, GENERATE_WORK_ITEM_SECTIONS)
+    order_result = _sections_in_order(body, raw_sections)
     errors.extend(order_result.errors)
 
-    for emoji_section in FORBIDDEN_GENERATE_EMOJI_SECTIONS:
+    enriched_labels = FORBIDDEN_GENERATE_EMOJI_SECTIONS | frozenset(
+        label for families in (STORY_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE, EPIC_SECTIONS_BY_LANGUAGE)
+        for labels in families.values() for label in labels
+    )
+    for emoji_section in enriched_labels:
         if emoji_section in h2_labels:
             errors.append(f"forbidden enricher section present: ## {emoji_section}")
 
-    ac_body = _section_content(body, "Critérios de Aceite")
-    if ac_body and not CHECKBOX_RE.search(ac_body):
-        errors.append("Critérios de Aceite must use - [ ] checkbox items")
+    ac_body = _section_content(body, raw_sections[1])
+    if not CHECKBOX_RE.search(ac_body):
+        errors.append(f"{raw_sections[1]} must use - [ ] checkbox items")
+    if not _section_content(body, raw_sections[0]):
+        errors.append(f"{raw_sections[0]} must be non-empty")
 
     return FormatValidationResult(ok=not errors, errors=errors)
 
 
-def validate_enrich_epic_body(body: str) -> FormatValidationResult:
-    return _sections_in_order(body, ENRICH_EPIC_SECTIONS)
+def validate_enrich_epic_body(body: str, *, language: str = DEFAULT_LANGUAGE) -> FormatValidationResult:
+    return _sections_in_order(body, EPIC_SECTIONS_BY_LANGUAGE.get(language, ENRICH_EPIC_SECTIONS))
 
 
-def validate_enrich_feature_body(body: str) -> FormatValidationResult:
-    result = _sections_in_order(body, ENRICH_FEATURE_SECTIONS)
+def validate_enrich_feature_body(body: str, *, language: str = DEFAULT_LANGUAGE) -> FormatValidationResult:
+    sections = FEATURE_SECTIONS_BY_LANGUAGE.get(language, ENRICH_FEATURE_SECTIONS)
+    result = _sections_in_order(body, sections)
     if result.ok:
-        success = _section_content(body, "✅ Critérios de Sucesso")
+        success = enriched_content(body, sections[2])
         if success and not CHECKBOX_RE.search(success):
-            return FormatValidationResult(
-                ok=False,
-                errors=["Critérios de Sucesso must use - [ ] checkbox items"],
-            )
+            return FormatValidationResult(ok=False, errors=[f"{sections[2]} must use - [ ] checkbox items"])
     return result
 
 
-def validate_enrich_user_story_body(body: str) -> FormatValidationResult:
-    result = _sections_in_order(body, ENRICH_USER_STORY_REQUIRED)
+def validate_enrich_user_story_body(body: str, *, language: str = DEFAULT_LANGUAGE) -> FormatValidationResult:
+    labels = SECTION_LABELS_BY_LANGUAGE.get(language, SECTION_LABELS_BY_LANGUAGE[DEFAULT_LANGUAGE])
+    required = tuple(labels[key] for key in ("what", "why", "acceptance_criteria", "complexity", "original_description"))
+    result = _sections_in_order(body, required)
     if not result.ok:
         return result
 
     errors: list[str] = []
-    ac_body = _section_content(body, "✅ Critérios de Aceite")
+    ac_body = enriched_content(body, labels["acceptance_criteria"])
     if ac_body and not CHECKBOX_RE.search(ac_body):
-        errors.append("Critérios de Aceite must use - [ ] checkbox items")
+        errors.append(f"{labels['acceptance_criteria']} must use - [ ] checkbox items")
 
-    complexidade = _section_content(body, "📊 Complexidade")
-    if complexidade and not all(driver in complexidade for driver in COMPLEXITY_DRIVERS):
-        errors.append("Complexidade must mention all six drivers")
+    complexity = enriched_content(body, labels["complexity"])
+    if complexity and not all(driver in complexity for driver in COMPLEXITY_DRIVERS_BY_LANGUAGE.get(language, COMPLEXITY_DRIVERS)):
+        errors.append(f"{labels['complexity']} must mention all six drivers")
 
-    desc_orig = _section_content(body, "📄 Descrição Original")
-    if not desc_orig:
-        errors.append("Descrição Original must be non-empty")
+    if not original_description(body, labels["original_description"]):
+        errors.append(f"{labels['original_description']} must be non-empty")
 
+    return FormatValidationResult(ok=not errors, errors=errors)
+
+
+def validate_enrich_task_body(body: str, *, language: str = DEFAULT_LANGUAGE) -> FormatValidationResult:
+    sections = TASK_SECTIONS_BY_LANGUAGE.get(language, TASK_SECTIONS_BY_LANGUAGE[DEFAULT_LANGUAGE])
+    result = _sections_in_order(body, sections)
+    if not result.ok:
+        return result
+    errors = [f"{label} must be non-empty" for label in sections if not enriched_content(body, label)]
+    if not CHECKBOX_RE.search(enriched_content(body, sections[2])):
+        errors.append(f"{sections[2]} must use - [ ] checkbox items")
     return FormatValidationResult(ok=not errors, errors=errors)
 
 
@@ -203,15 +269,15 @@ def validate_ticket_structure_body(
         return result
 
     errors: list[str] = []
-    ac_body = _section_content(body, labels["acceptance_criteria"])
+    ac_body = enriched_content(body, labels["acceptance_criteria"])
     if ac_body and not CHECKBOX_RE.search(ac_body):
         errors.append(f"{labels['acceptance_criteria']} must use - [ ] checkbox items")
 
-    complexidade = _section_content(body, labels["complexity"])
+    complexidade = enriched_content(body, labels["complexity"])
     if complexidade and not all(driver in complexidade for driver in drivers):
         errors.append(f"{labels['complexity']} must mention all six drivers")
 
-    desc_orig = _section_content(body, labels["original_description"])
+    desc_orig = original_description(body, labels["original_description"])
     if not desc_orig:
         errors.append(f"{labels['original_description']} must be non-empty")
 

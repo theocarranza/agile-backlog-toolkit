@@ -15,7 +15,11 @@ Each check emits: `{ name, result: PASS|FAIL|WARN|SKIP, detail }`.
 
 ### All sources — body sections
 
-**User Story** — all 7 sections must be present. Emit one `body-section-missing: <name>` FAIL per absent section.
+The declared type and body shape determine which format is checked. A passing raw draft is not
+an enriched, ready work item. Raw generated Epics, Features and Stories use plain Requirements and
+Acceptance Criteria headings (English or pt-BR) and a linked spec. Raw Tasks can be brief drafts.
+An enriched User Story uses the canonical seven-section template or the native enricher’s five
+mandatory sections (What, Why, Acceptance Criteria, Complexity, Original Description).
 
 Required sections are **language-aware**: resolved from the artifact's `language:` frontmatter
 (`en` or `pt-BR`; default **pt-BR** when the key is absent or unrecognized — see
@@ -32,12 +36,19 @@ mixing labels from both columns fails the check the same as a missing section.
 | `📊 Complexidade` | `📊 Complexity` |
 | `📄 Descrição Original` | `📄 Original Description` |
 
-**Feature / Epic** — title non-empty AND description non-empty. FAIL if either absent.
+**Enriched Feature / Epic / Task** — check the corresponding type-specific canonical template
+and declared language, in section order. All required sections must contain content; the Original
+Description is read as a preserved tail, not as additional headings. Enriched Features and Tasks
+require substantive checkbox criteria. Enriched Tasks require What, Expected Behavior, Acceptance
+Criteria, Technical Notes and Original Description. Template placeholders in new sections FAIL.
 
 ## b) HIERARCHY
 
-Requires Azure MCP (`wit_get_work_item`). If `provider_id` is null and source is a local file, emit
-`WARN hierarchy-skipped-no-azure-id` and skip the entire category.
+For local work items, resolve the exact project-relative `parent_id` path (or an explicitly
+configured external artifacts location); inspect its actual work-item type. Missing parent files,
+self-links and incorrect types FAIL; no remote provider ID is needed. Root Epic, Feature and Story
+are permitted. Task requires a Story. Remote provider relations use the selected provider; when
+not available, report unverified rather than treating the missing evidence as established.
 
 Failures are logged and validation continues to the next check.
 
@@ -45,6 +56,7 @@ Failures are logged and validation continues to the next check.
 |---|---|---|---|
 | User Story | If a parent exists, its `WorkItemType == "Feature"` | `hierarchy-story-parent-is-feature` | FAIL if supplied parent is not a Feature |
 | Feature | If a parent exists, its `WorkItemType == "Epic"` | `hierarchy-feature-parent-is-epic` | FAIL if supplied parent has wrong type |
+| Task | Parent exists, is a Story | `hierarchy-task-parent-is-story` | FAIL if missing or wrong |
 | Epic | No child items with `WorkItemType == "User Story"` | `hierarchy-epic-no-direct-stories` | FAIL if any direct Story children found |
 
 ## c) CONTENT
@@ -71,7 +83,8 @@ Applied to all artifact types unless noted.
 
 | Check | Condition | Result |
 |---|---|---|
-| `dor-title-clear` | Title non-empty and word count > 5 | FAIL if not met |
+| `dor-title-clear` | Title non-empty (short names such as Staging are legitimate) | FAIL if not met |
 | `dor-description-present` | Body / description field non-empty | FAIL if not met |
 | `dor-story-points-set` *(User Story only)* | Story points > 0 | FAIL if not met |
+| `dor-linked-to-story` *(Task only)* | Parent is a verified Story | FAIL on incorrect parent |
 | `dor-valid-root-story` or `dor-linked-to-feature` *(User Story only)* | Root Story or validated supplied Feature; reuse hierarchy result | FAIL on incorrect supplied parent |

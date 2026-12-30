@@ -1,5 +1,10 @@
+import hashlib
 import json
 import os
+import select
+import shutil
+import time
+import tomllib
 import subprocess
 import tempfile
 import unittest
@@ -13,13 +18,14 @@ from scripts.install import (
     detect_hosts,
     link_cli_skills,
     main,
-    managed_state,
+    _replace_owned_bundle,
     merge_json_mcp,
     parse_targets,
     read_azure_org_from_mcp,
     register_antigravity_plugin,
     resolve_tool_paths,
-    remove_managed_state,
+    wire_codex_mcp,
+    retire_legacy_codex_registration,
     validate_azure_org,
     wire_project_mcp,
 )
@@ -147,64 +153,98 @@ class TestInstallHelpers(unittest.TestCase):
                             expected_servers,
                         )
 
-    @patch("scripts.install.Path.home")
-    def test_non_interactive_replacement_aborts_without_mutation(self, mock_home) -> None:
+    def test_replace_refuses_unknown_destination_and_preserves_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            home = root / "home"
-            project = root / "project"
-            managed = project / ".claude" / "plugins" / "agile-backlog-toolkit"
-            managed.mkdir(parents=True)
-            sentinel = managed / "keep.txt"
-            sentinel.write_text("old", encoding="utf-8")
-            mock_home.return_value = home
+            source, target = root / "source", root / "target"
+            source.mkdir()
+            target.mkdir()
+            sentinel = target / "notes.md"
+            sentinel.write_text("user-owned")
+            with self.assertRaises(ValueError):
+                _replace_owned_bundle(source, target)
+            self.assertEqual(sentinel.read_text(), "user-owned")
 
-            status = main(["-y", "--from-source", "--project-dir", str(project), "--target", "claude"])
-
-            self.assertEqual(status, 1)
-            self.assertEqual(sentinel.read_text(encoding="utf-8"), "old")
-
-    @patch("scripts.install.Path.home")
-    def test_clean_replacement_removes_only_managed_state(self, mock_home) -> None:
+    def test_owned_replacement_preserves_old_bundle_in_backup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            home = root / "home"
-            project = root / "project"
-            managed = project / ".cursor" / "plugins" / "agile-backlog-toolkit"
-            user_file = project / "docs" / "keep.md"
-            managed.mkdir(parents=True)
-            user_file.parent.mkdir(parents=True)
-            user_file.write_text("user-owned", encoding="utf-8")
-            mock_home.return_value = home
+            source, target = root / "source", root / "target"
+            for path in (source, target):
+                (path / ".plugin").mkdir(parents=True)
+                (path / ".plugin/plugin.json").write_text('{"name":"agile-backlog-toolkit"}')
+            (source / "version").write_text("new")
+            (target / "version").write_text("old")
+            _replace_owned_bundle(source, target)
+            self.assertEqual((target / "version").read_text(), "new")
+            self.assertEqual(
+                [p.read_text() for p in (root / ".agile-backlog-toolkit-backups").rglob("version")],
+                ["old"],
+            )
 
-            self.assertTrue(managed_state(project, root / "install", root / "source"))
-            remove_managed_state(project, root / "install", root / "source")
-
-            self.assertFalse(managed.exists())
-            self.assertEqual(user_file.read_text(encoding="utf-8"), "user-owned")
-
+    @patch("scripts.install.shutil.which", return_value="/fake/claude")
     @patch("scripts.install.run_install", side_effect=OSError("simulated install failure"))
-    @patch("scripts.install.replacement_choice", return_value=True)
-    @patch("scripts.install.Path.home")
-    def test_failed_fresh_replacement_removes_partial_state_without_restoring_old(
-        self, mock_home, _choice, _install
-    ) -> None:
+    def test_failed_upgrade_preserves_project_state(self, _install, _which) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            home = root / "home"
             project = root / "project"
-            managed = project / ".claude" / "plugins" / "agile-backlog-toolkit"
-            user_file = project / "notes" / "keep.md"
+            managed = project / ".agile-backlog-toolkit"
             managed.mkdir(parents=True)
-            user_file.parent.mkdir(parents=True)
-            user_file.write_text("user-owned", encoding="utf-8")
-            mock_home.return_value = home
-
-            status = main(["--from-source", "--provider", "local", "--project-dir", str(project), "--target", "claude"])
-
+            (managed / "config.json").write_text('{"provider_mode":"local","artifacts_path":"my-docs"}')
+            user_file = project / "notes.md"
+            user_file.write_text("user-owned")
+            status = main(["--yes", "--from-source", "--project-dir", str(project), "--target", "claude"])
             self.assertEqual(status, 1)
-            self.assertFalse(managed.exists())
-            self.assertEqual(user_file.read_text(encoding="utf-8"), "user-owned")
+            _install.assert_called_once()
+            self.assertTrue((managed / "config.json").exists())
+            self.assertEqual(user_file.read_text(), "user-owned")
+
+    def test_native_codex_provider_switch_preserves_other_settings(self) -> None:
+        import tomllib
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[features]\nfoo = true\n[mcp_servers.other]\ncommand = "echo"\n')
+            local = {"agile-backlog-toolkit-orchestrator": {"command": "python3", "env": {"PYTHONPATH": "/tmp/agile-backlog-toolkit"}}}
+            wire_codex_mcp(path, {**local, "linear": {"url": "https://mcp.linear.app/mcp"}}, "")
+            wire_codex_mcp(path, local, "linear")
+            config = tomllib.loads(path.read_text())
+            self.assertEqual(config["features"], {"foo": True})
+            self.assertEqual(config["mcp_servers"], {"other": {"command": "echo"}, **local})
+
+    def test_reuses_independent_provider_without_owning_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            url = "https://mcp.linear.app/mcp"
+            path.write_text(f'[mcp_servers.linear]\nurl = "{url}"\n')
+            owned = wire_codex_mcp(path, {"linear": {"url": url}}, "", {})
+            self.assertEqual(owned, {})
+            wire_codex_mcp(path, {}, "linear", owned)
+            self.assertEqual(tomllib.loads(path.read_text())["mcp_servers"]["linear"], {"url": url})
+
+    def test_legacy_codex_duplicate_is_retired_without_touching_unrelated_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(
+                '[plugins."agile-backlog-toolkit@personal"]\nenabled = true\n'
+                '[plugins."unrelated@personal"]\nenabled = true\n'
+                '[mcp_servers.orchestrator]\ncommand = "python3"\n'
+                '[mcp_servers.orchestrator.env]\nPYTHONPATH = "/old/agile-backlog-toolkit"\n'
+                '[mcp_servers.other]\ncommand = "echo"\n'
+            )
+            retire_legacy_codex_registration(path)
+            data = tomllib.loads(path.read_text())
+            self.assertFalse(data["plugins"]["agile-backlog-toolkit@personal"]["enabled"])
+            self.assertTrue(data["plugins"]["unrelated@personal"]["enabled"])
+            self.assertEqual(data["mcp_servers"], {"other": {"command":"echo"}})
+
+    def test_json_switch_removes_only_owned_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".mcp.json"
+            path.write_text(json.dumps({"mcpServers": {"linear": {"url": "https://mcp.linear.app/mcp"}, "user": {"command": "echo"}}}))
+            merge_json_mcp(path, {}, "linear")
+            self.assertEqual(json.loads(path.read_text())["mcpServers"], {"user": {"command": "echo"}})
+            path.write_text(json.dumps({"mcpServers": {"linear": {"url": "https://mcp.linear.app/mcp"}}}))
+            merge_json_mcp(path, {}, "local")
+            self.assertIn("linear", json.loads(path.read_text())["mcpServers"])
 
     def test_link_cli_skills_links_only_missing_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -228,6 +268,7 @@ class TestInstallHelpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mock_home.return_value = root / "home"
+            (root / "home/.gemini").mkdir(parents=True)
             install = root / "install"
             plugin = install  # flat Open Plugins root
             (plugin / ".plugin").mkdir(parents=True)
@@ -332,8 +373,9 @@ class TestInstallHelpers(unittest.TestCase):
             self.assertIn("agile-backlog-toolkit-orchestrator", cursor["mcpServers"])
             self.assertNotIn("azure-devops", cursor["mcpServers"])
 
+    @patch("scripts.install.ensure_azure_mcp_installed", return_value=None)
     @patch("scripts.install.resolve_tool_paths")
-    def test_wire_project_mcp_does_not_touch_global_cursor(self, mock_resolve) -> None:
+    def test_wire_project_mcp_does_not_touch_global_cursor(self, mock_resolve, _install) -> None:
         mock_resolve.return_value = {"python3": "/usr/bin/python3", "npx": "/usr/local/bin/npx"}
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -366,7 +408,7 @@ class TestInstallHelpers(unittest.TestCase):
 
 
 class TestInstallShBootstrap(unittest.TestCase):
-    def test_help_documents_adapters_and_legacy_installer(self) -> None:
+    def test_help_documents_only_full_installer(self) -> None:
         proc = subprocess.run(
             ["bash", str(INSTALL_SH), "--help"],
             capture_output=True,
@@ -375,9 +417,9 @@ class TestInstallShBootstrap(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         combined = (proc.stdout + proc.stderr).lower()
-        self.assertIn("adapters/cursor/install.sh", combined)
+        self.assertNotIn("adapters/cursor/install.sh", combined)
         self.assertIn("azure-org", combined)
-        self.assertIn("wire-project-mcp", combined)
+        self.assertNotIn("wire-project-mcp", combined)
 
     def test_legacy_flags_forward_to_python_installer(self) -> None:
         proc = subprocess.run(
@@ -416,6 +458,93 @@ class TestInstallShBootstrap(unittest.TestCase):
             "azure-org" in combined or "error" in combined,
             msg=combined[:500],
         )
+
+
+@unittest.skipUnless(shutil.which("codex") and os.name == "posix", "native Codex CLI unavailable")
+class TestActualCodexInstall(unittest.TestCase):
+    def test_full_stack_native_install_upgrade_and_provider_switch(self) -> None:
+        """Real installer and host API; no model call, network auth, or user's home."""
+        with tempfile.TemporaryDirectory(prefix="agile-native-host-") as tmp:
+            root = Path(tmp)
+            home, project = root / "home", root / "project"
+            codex_home = home / ".codex"
+            codex_home.mkdir(parents=True)
+            project.mkdir()
+            subprocess.run(["git", "init", "-q", str(project)], check=True)
+            (codex_home / "config.toml").write_text(
+                f'[projects."{project}"]\ntrust_level = "trusted"\n'
+            )
+            env = {**os.environ, "HOME": str(home), "CODEX_HOME": str(codex_home),
+                   "AGENTS_HOME": str(home / ".agents")}
+            def run(args, input=None):
+                result = subprocess.run(args, cwd=project, env=env, input=input,
+                                        capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                return result.stdout
+
+            run(["bash", str(INSTALL_SH)], input="\ncodex\nlocal\nAI_Codex\n\n")
+            marketplace = home / ".agents/plugins/agile-backlog-toolkit-codex-marketplace"
+            receipt = json.loads((marketplace / "BUILD-MANIFEST.json").read_text())
+            relpath = "plugins/agile-backlog-toolkit/.mcp.json"
+            self.assertEqual(receipt["files"][relpath], hashlib.sha256((marketplace / relpath).read_bytes()).hexdigest())
+            config_path = project / ".codex/config.toml"
+            mailbox = project / ".agentic/workflow_prompts"
+            (mailbox / "preserve.md").write_text("existing user data")
+            with config_path.open("a") as handle:
+                handle.write('\n[features]\nexperimental_use_rmcp_client = true\n')
+            # Non-interactive upgrades reuse host, provider and artifacts choices.
+            run(["bash", str(INSTALL_SH), "--yes", "--provider", "linear"])
+            self.assertIn("linear", tomllib.loads(config_path.read_text())["mcp_servers"])
+            run(["bash", str(INSTALL_SH), "--yes", "--provider", "local"])
+            final = tomllib.loads(config_path.read_text())
+            self.assertTrue(final["features"]["experimental_use_rmcp_client"])
+            self.assertEqual(set(final["mcp_servers"]), {"agile-backlog-toolkit-orchestrator"})
+            self.assertEqual((mailbox / "preserve.md").read_text(), "existing user data")
+            self.assertIn("provider_mode : local", run([str(home / ".local/bin/agile-backlog-toolkit"), "config", "--show"]))
+            listing = json.loads(run(["codex", "mcp", "list", "--json"]))
+            self.assertEqual([server["name"] for server in listing], ["agile-backlog-toolkit-orchestrator"])
+            self.assertEqual(listing[0]["transport"]["env"]["CODEX_PROJECT_ROOT"], str(project))
+            with (root / "app-server.stderr").open("w") as errors:
+                app = subprocess.Popen(["codex", "app-server"], cwd=project, env=env,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+                    text=True, bufsize=1)
+                def request(ident, method, params):
+                    app.stdin.write(json.dumps({"id": ident, "method": method, "params": params})+"\n")
+                    app.stdin.flush()
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        if not select.select([app.stdout], [], [], 1)[0]:
+                            continue
+                        line = app.stdout.readline()
+                        if not line:
+                            break
+                        response = json.loads(line)
+                        if response.get("id") == ident:
+                            self.assertNotIn("error", response)
+                            return response["result"]
+                    self.fail(f"Native app-server timed out: {method}")
+                try:
+                    request(1, "initialize", {"clientInfo":{"name":"agile-install-test","version":"1"},
+                            "capabilities":{"experimentalApi":True}})
+                    app.stdin.write('{"method":"initialized","params":{}}\n')
+                    app.stdin.flush()
+                    data = request(2, "skills/list", {"cwds":[str(project)],"forceReload":True})
+                    names = {x["name"] for entry in data["data"] for x in entry["skills"]
+                             if x["name"].startswith("agile-backlog-toolkit:")}
+                    expected = {"agile-backlog-toolkit:" + path.parent.name for path in (ROOT/"skills").glob("*/SKILL.md")}
+                    self.assertEqual(names, expected)
+                    status = request(3, "mcpServerStatus/list",
+                        {"serverName":"agile-backlog-toolkit-orchestrator","detail":"toolsAndAuthOnly"})
+                    self.assertEqual(len(status["data"]), 1)
+                    tools = set(status["data"][0]["tools"])
+                    self.assertIn("refine-backlog", tools)
+                    self.assertIn("inspect-artifact", tools)
+                    self.assertEqual(len(tools), len(expected) + 1)
+                finally:
+                    app.terminate()
+                    app.wait(timeout=10)
+                    app.stdin.close()
+                    app.stdout.close()
 
 
 if __name__ == "__main__":

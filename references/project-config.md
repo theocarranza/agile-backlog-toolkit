@@ -2,7 +2,7 @@
 
 Where the plugin keeps per-project settings, and how a skill fills in a value that is missing.
 
-## The plugin owns nothing but `.agile-backlog-toolkit/`
+## Project configuration and user artifacts
 
 Two locations, and they must not be confused:
 
@@ -17,12 +17,11 @@ Two locations, and they must not be confused:
                                        wherever the user says their drafts go
 ```
 
-**The plugin never creates a directory structure in a project.** It does not look for one, does not
-glob for one, and has no default location for a user's work products. If `artifacts_path` is unset,
-local output is unavailable and the correct behaviour is to **ask** — never to invent a path.
-
-What lives at `artifacts_path` is not the plugin's concern. A knowledge base, a docs folder, a
-shared drive: it reads markdown frontmatter from it and nothing more.
+The installer creates the plugin's project configuration and mailbox, and records the chosen
+artifact path (default `AI_Codex` on first install). It does not prepopulate the user's work
+documents. If an older installation lacks `artifacts_path`, ask once before local output.
+The refinement inspector reads only the nominated artifact store's tickets and implementation
+plans; it does not scan arbitrary unrelated project files or create work products.
 
 ## The file
 
@@ -30,6 +29,7 @@ shared drive: it reads markdown frontmatter from it and nothing more.
 
 ```json
 {
+  "provider_mode": "azure",
   "artifacts_path": "docs/backlog",
   "azure": {
     "org": "contoso",
@@ -40,7 +40,8 @@ shared drive: it reads markdown frontmatter from it and nothing more.
 }
 ```
 
-`artifacts_path` may be relative to the project root or absolute. It has no default.
+`artifacts_path` may be relative to the project root or an explicitly configured absolute path.
+The installer retains an existing choice on update. Local mode needs only the artifact path.
 
 `org` and `project` are needed for most Azure work. `team` is required for sprint capacity, which is
 team-scoped. `process` decides which fields exist — on Scrum, Original Estimate is absent and
@@ -70,7 +71,10 @@ bin/agile-backlog-toolkit config --show
 ```
 
 Prints every resolved value, where it came from, and whether the artifacts directory exists yet.
-Exits non-zero when a required Azure value is missing, so it works as a precondition check.
+Exits non-zero only when a prerequisite for the selected `provider_mode` is missing. Local
+requires an artifacts path, not Azure or Linear configuration. Azure requires organization and
+project (team only for `--require-team`); Linear requires a team; both remote providers require
+both sets of prerequisites. To supply a missing Linear team, use `config --set linear.team=<value>`.
 
 ## Filling in a missing value
 
@@ -97,11 +101,12 @@ team does not disturb the org, and unknown keys already in the file are preserve
 ## Setting it up at install time
 
 ```bash
-./install.sh --azure-org <org> [--azure-project <p>] [--azure-team <t>] [--artifacts-path <path>]
+./install.sh --provider azure --azure-org <org> [--azure-project <p>] [--azure-team <t>] [--artifacts-path <path>]
 ```
 
-Only `--azure-org` is required. `--artifacts-path` is optional and the installer **does not create
-the directory** — it only records where the user said it should be.
+For Azure, `--azure-org` is required. Azure project/team details can be supplied as parameters or
+discovered when needed by Azure skills. Local mode requires no Azure values. The full-stack
+installer records the artifact path; it does not prepopulate the user's work documents.
 
 ## How the MCP server is launched
 

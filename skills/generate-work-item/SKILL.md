@@ -124,6 +124,9 @@ when locale is pt-BR).
 Frontmatter uses `provider`, optional string `provider_id`, and string `parent_id` only when a parent
 exists, per `ticket-structure.md`.
 Never emit legacy provider-specific identity fields.
+When orchestrated by `refine-backlog`, include its exact `source_ref` and `source_digest` in the root
+work item's frontmatter. This is the idea or design provenance, not a workflow status. Inspect first; if a
+work item already refers to that source, work on it rather than generating a second draft.
 
 Present title, requirements, acceptance criteria, spec path, and draft path in chat.
 
@@ -139,6 +142,10 @@ existing raw drafts do not require enriched headings or a Definition of Done.
 
 **── GATE —** WAIT for explicit approval (`proceed`, `create it`, `go ahead`) before any write.
 Silence is not approval.
+In the native `refine-backlog` workflow, the same preview may ask for approval of the
+displayed scope, chosen destination, and ensuing in-place refinement together. Preserve the
+approved decision; never ask it again, and do not treat it as permission to add new scope or
+publish to a different destination.
 
 Then ask **where to persist** (if the user has not already chosen):
 

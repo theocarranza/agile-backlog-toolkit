@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import tomllib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,24 +21,9 @@ INSTALL_DIR = Path.home() / ".agile-backlog-toolkit"
 PLUGIN_NAME = "agile-backlog-toolkit"
 MARKETPLACE_NAME = "agile-backlog-toolkit"
 PLUGIN_SOURCE_DIR = "."
-PLUGIN_BUNDLE_DIRS = ("common", "skills", "references", "orchestrator_core")
+PLUGIN_BUNDLE_DIRS = ("common", "skills", "references", "orchestrator_core", "bin")
 ALL_TARGETS = ("claude", "cursor", "codex", "antigravity")
 LINEAR_MCP_URL = "https://mcp.linear.app/mcp"
-
-PROJECT_HOST_PLUGIN_DIRS = {
-    "claude": Path(".claude") / "plugins" / PLUGIN_NAME,
-    "codex": Path(".codex") / "plugins" / PLUGIN_NAME,
-    "cursor": Path(".cursor") / "plugins" / PLUGIN_NAME,
-}
-
-LEGACY_INSTALL_DIRS = (
-    Path.home() / ".agile-workflow-marketplace",
-    Path.home() / ".agile-workflow",
-)
-LEGACY_PROJECT_PATHS = (
-    Path(".agile-workflow"),
-    Path(".agile-workflow.install.json"),
-)
 
 _COPY_IGNORE = shutil.ignore_patterns(
     ".git",
@@ -44,6 +33,13 @@ _COPY_IGNORE = shutil.ignore_patterns(
     ".agentic",
     "node_modules",
     ".obsidian",
+    "dist",
+    ".agile-backlog-toolkit-backups",
+    ".pytest_cache",
+    ".github",
+    "AI_Codex_AgileWorkflowMarketplace",
+    "test",
+    "tests",
 )
 
 
@@ -57,7 +53,7 @@ def _prompt(text: str, default: str | None = None) -> str:
         try:
             value = input(f"{text}{suffix}: ").strip()
         except EOFError:
-            value = ""
+            raise ValueError(f"Input ended while requesting {text}; use --yes for unattended installation.")
         if value:
             return value
         if default is not None:
@@ -70,7 +66,7 @@ def _yes_no(text: str, default: bool = True) -> bool:
     try:
         value = input(f"{text} [{hint}]: ").strip().lower()
     except EOFError:
-        value = ""
+        return False
     if not value:
         return default
     return value in {"y", "yes"}
@@ -79,11 +75,11 @@ def _yes_no(text: str, default: bool = True) -> bool:
 def detect_hosts() -> list[str]:
     home = Path.home()
     hosts: list[str] = []
-    if (home / ".claude").is_dir():
+    if shutil.which("claude") or (home / ".claude").is_dir():
         hosts.append("claude")
-    if (home / ".cursor").is_dir():
+    if shutil.which("cursor-agent") or (home / ".cursor").is_dir():
         hosts.append("cursor")
-    if (home / ".agents").is_dir() or (home / ".codex-plugins").is_dir():
+    if shutil.which("codex") or (home / ".codex").is_dir():
         hosts.append("codex")
     if (home / ".gemini").is_dir():
         hosts.append("antigravity")
@@ -93,12 +89,16 @@ def detect_hosts() -> list[str]:
 def parse_targets(raw: str | None, *, non_interactive: bool) -> list[str]:
     if raw in (None, "", "all-agents", "all"):
         detected = detect_hosts()
-        return detected if detected else list(ALL_TARGETS)
+        if not detected:
+            raise ValueError("No supported host detected; install a host first or specify --target.")
+        return detected
     targets = [part.strip().lower() for part in raw.split(",") if part.strip()]
+    if not targets:
+        raise ValueError("Select at least one installed host.")
     unknown = [t for t in targets if t not in ALL_TARGETS]
     if unknown:
         raise ValueError(f"Unknown target(s): {', '.join(unknown)}. Use: {', '.join(ALL_TARGETS)}")
-    return targets
+    return list(dict.fromkeys(targets))
 
 
 def read_azure_org_from_mcp(mcp_path: Path) -> str | None:
@@ -130,7 +130,10 @@ def validate_source_package(source_root: Path) -> tuple[str, ...]:
         proot / ".mcp.json",
         proot / "common" / "artifact-schema.json",
         proot / "skills",
+        proot / "skills/refine-backlog/SKILL.md",
+        proot / "skills/refine-backlog/manifest.json",
         proot / "orchestrator_core" / "__init__.py",
+        proot / "bin/agile-backlog-toolkit",
     )
     errors = tuple(f"missing package resource: {path}" for path in required if not path.exists())
     if (proot / ".codex-plugin").exists():
@@ -154,116 +157,43 @@ def validate_source_package(source_root: Path) -> tuple[str, ...]:
     return ()
 
 
-def _managed_registration_present(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return any(name in text for name in ("agile-workflow", "agile-backlog-toolkit"))
-
-
-def managed_state(project_dir: Path, install_dir: Path, source_root: Path) -> tuple[str, ...]:
-    home = Path.home()
-    paths = [
-        *LEGACY_INSTALL_DIRS,
-        project_dir / ".agile-backlog-toolkit",
-        project_dir / ".agile-backlog-toolkit.install.json",
-        *(project_dir / relpath for relpath in LEGACY_PROJECT_PATHS),
-        *(project_dir / relpath for relpath in PROJECT_HOST_PLUGIN_DIRS.values()),
-        home / ".codex" / "plugins" / PLUGIN_NAME,
-        home / ".codex-plugins" / "agile-workflow",
-        home / ".local" / "bin" / "agile-workflow",
-        home / ".local" / "bin" / PLUGIN_NAME,
-    ]
-    if install_dir.resolve() != source_root.resolve():
-        paths.append(install_dir)
-    registrations = (
-        home / ".claude" / "plugins" / "installed_plugins.json",
-        home / ".claude" / "plugins" / "known_marketplaces.json",
-        home / ".agents" / "plugins" / "marketplace.json",
-        project_dir / ".mcp.json",
-        project_dir / ".cursor" / "mcp.json",
-    )
-    found = [str(path) for path in paths if path.exists() or path.is_symlink()]
-    found.extend(f"registration:{path}" for path in registrations if _managed_registration_present(path))
-    return tuple(sorted(set(found)))
-
-
-def _remove_path(path: Path) -> None:
-    if path.is_symlink() or path.is_file():
-        path.unlink(missing_ok=True)
-    elif path.is_dir():
-        shutil.rmtree(path)
-
-
-def _remove_json_entries(path: Path, *, mcp: bool = False) -> None:
-    if not path.is_file():
-        return
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return
-    names = {"agile-workflow", "agile-workflow-marketplace", PLUGIN_NAME, MARKETPLACE_NAME}
-    if mcp:
-        servers = data.get("mcpServers")
-        if isinstance(servers, dict):
-            for key in tuple(servers):
-                if key in {"azure-devops", "agile-workflow-orchestrator", "agile-backlog-toolkit-orchestrator", "linear"}:
-                    servers.pop(key, None)
-    plugins = data.get("plugins")
-    if isinstance(plugins, dict):
-        for key in tuple(plugins):
-            if any(name in key for name in names):
-                plugins.pop(key, None)
-    elif isinstance(plugins, list):
-        data["plugins"] = [entry for entry in plugins if not isinstance(entry, dict) or entry.get("name") not in names]
-    for key in tuple(data):
-        if key in names:
-            data.pop(key, None)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
-def remove_managed_state(project_dir: Path, install_dir: Path, source_root: Path) -> None:
-    home = Path.home()
-    paths = [
-        *LEGACY_INSTALL_DIRS,
-        project_dir / ".agile-backlog-toolkit",
-        project_dir / ".agile-backlog-toolkit.install.json",
-        *(project_dir / relpath for relpath in LEGACY_PROJECT_PATHS),
-        *(project_dir / relpath for relpath in PROJECT_HOST_PLUGIN_DIRS.values()),
-        project_dir / ".cursor" / "bin" / "azure-devops-mcp.sh",
-        home / ".codex" / "plugins" / PLUGIN_NAME,
-        home / ".codex-plugins" / "agile-workflow",
-        home / ".local" / "bin" / "agile-workflow",
-        home / ".local" / "bin" / PLUGIN_NAME,
-    ]
-    if install_dir.resolve() != source_root.resolve():
-        paths.append(install_dir)
-    for path in paths:
-        _remove_path(path)
-    _remove_json_entries(home / ".claude" / "plugins" / "installed_plugins.json")
-    _remove_json_entries(home / ".claude" / "plugins" / "known_marketplaces.json")
-    _remove_json_entries(home / ".agents" / "plugins" / "marketplace.json")
-    _remove_json_entries(project_dir / ".mcp.json", mcp=True)
-    _remove_json_entries(project_dir / ".cursor" / "mcp.json", mcp=True)
-
-
-def replacement_choice() -> bool:
-    print("Older plugin-managed installation state was detected.")
-    print("  Proceed: remove plugin-managed state and perform a fresh installation.")
-    print("  Abort: leave everything unchanged.")
-    return _prompt("Choose Proceed or Abort").strip().lower() == "proceed"
+def _replace_owned_bundle(source: Path, destination: Path) -> None:
+    """Replace a validated plugin bundle, keeping a recoverable old copy."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        if destination.is_symlink() or (destination / ".git").exists():
+            raise ValueError(f"Refusing to replace a symlink or checkout: {destination}")
+        owned = any(
+            (destination / manifest).is_file()
+            and json.loads((destination / manifest).read_text(encoding="utf-8")).get("name") in
+            {PLUGIN_NAME, MARKETPLACE_NAME, "agile-backlog-toolkit-local"}
+            for manifest in (
+                ".plugin/plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json",
+                ".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", "plugin.json",
+            )
+        )
+        if not owned:
+            raise ValueError(f"Cannot verify installation ownership at {destination}")
+    with tempfile.TemporaryDirectory(prefix=".agile-staging-", dir=destination.parent) as tmp:
+        staged = Path(tmp) / "package"
+        shutil.copytree(source, staged, ignore=_COPY_IGNORE)
+        backup = None
+        if destination.exists():
+            archive = destination.parent / ".agile-backlog-toolkit-backups"
+            archive.mkdir(exist_ok=True)
+            backup = Path(tempfile.mkdtemp(prefix=destination.name + "-", dir=archive)) / "package"
+            destination.rename(backup)
+        try:
+            staged.rename(destination)
+        except OSError:
+            if backup is not None:
+                backup.rename(destination)
+            raise
 
 
 def install_marketplace(source_root: Path, install_dir: Path) -> None:
-    if source_root.resolve() == install_dir.resolve():
-        return
-    if install_dir.exists():
-        shutil.rmtree(install_dir)
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_root, install_dir, ignore=_COPY_IGNORE)
+    if source_root.resolve() != install_dir.resolve():
+        _replace_owned_bundle(source_root, install_dir)
 
 
 def plugin_root(install_dir: Path) -> Path:
@@ -301,25 +231,18 @@ def _load_plugin_manifest(proot: Path) -> dict:
 
 
 def copy_plugin_bundle(proot: Path, dest: Path) -> None:
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True, exist_ok=True)
-    for dirname in PLUGIN_BUNDLE_DIRS:
-        src = proot / dirname
-        if src.is_dir():
-            shutil.copytree(src, dest / dirname, ignore=_COPY_IGNORE)
-    for rel in (
-        Path(".mcp.json"),
-        Path(".plugin"),
-        Path(".claude-plugin"),
-        Path(".cursor-plugin"),
-        Path(".agents"),
-    ):
-        src = proot / rel
-        if src.is_file():
-            shutil.copy2(src, dest / rel)
-        elif src.is_dir():
-            shutil.copytree(src, dest / rel, ignore=_COPY_IGNORE)
+    with tempfile.TemporaryDirectory(prefix="agile-host-bundle-") as tmp:
+        bundle = Path(tmp) / "plugin"
+        bundle.mkdir()
+        for rel in (*PLUGIN_BUNDLE_DIRS, ".mcp.json", ".plugin", ".claude-plugin", ".cursor-plugin", ".agents"):
+            src = proot / rel
+            if src.is_file():
+                shutil.copy2(src, bundle / rel)
+            elif src.is_dir():
+                shutil.copytree(src, bundle / rel, ignore=_COPY_IGNORE)
+        # Project integration registers the orchestrator once; avoid a second host-bundled server.
+        (bundle / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        _replace_owned_bundle(bundle, dest)
 
 
 def assemble_host_tree(proot: Path, destination: Path, target: str) -> Path:
@@ -342,147 +265,113 @@ def link_cli_skills(proot: Path, destination: Path) -> bool:
     return linked
 
 
+def refresh_materialized_build_manifest(build: Path, changed: Path) -> None:
+    """Keep installer materialization traceable to the actual installed bytes."""
+    path = build / "BUILD-MANIFEST.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["files"][changed.relative_to(build).as_posix()] = hashlib.sha256(changed.read_bytes()).hexdigest()
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def register_claude_plugin(install_dir: Path) -> bool:
-    proot = plugin_root(install_dir)
-    manifest = _load_plugin_manifest(proot)
-    version = manifest.get("version", "0.0.0")
-    cache_dir = (
-        Path.home() / ".claude" / "plugins" / "cache" / MARKETPLACE_NAME / PLUGIN_NAME / version
-    )
-    copy_plugin_bundle(proot, cache_dir)
-
-    plugin_meta = {k: manifest[k] for k in ("name", "description", "version", "author") if k in manifest}
-    (cache_dir / ".claude-plugin").mkdir(exist_ok=True)
-    (cache_dir / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps(plugin_meta, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-    registry_path = Path.home() / ".claude" / "plugins" / "installed_plugins.json"
-    registry: dict = {"version": 2, "plugins": {}}
-    if registry_path.is_file():
-        try:
-            registry = json.loads(registry_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            pass
-
-    plugin_key = f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"
-    now = _now_iso()
-    existing = registry.setdefault("plugins", {}).get(plugin_key, [])
-    installed_at = existing[0].get("installedAt", now) if existing else now
-    registry["plugins"][plugin_key] = [
-        {
-            "scope": "user",
-            "installPath": str(cache_dir),
-            "version": version,
-            "installedAt": installed_at,
-            "lastUpdated": now,
-        }
-    ]
-    registry_path.parent.mkdir(parents=True, exist_ok=True)
-    registry_path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
-    return True
-
-
-def register_known_marketplace(install_dir: Path) -> bool:
-    path = Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
-    data: dict = {}
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            data = {}
-    data[MARKETPLACE_NAME] = {
-        "source": {"source": "local", "path": str(install_dir / ".claude-plugin" / "marketplace.json")},
-        "installLocation": str(install_dir),
-        "lastUpdated": _now_iso(),
-        "autoUpdate": False,
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    claude = shutil.which("claude")
+    if not claude:
+        raise ValueError("Claude Code CLI not found; install Claude Code before selecting this host.")
+    destination = Path(os.environ.get("AGENTS_HOME", Path.home() / ".agents")).expanduser() / "plugins" / "agile-backlog-toolkit-claude-marketplace"
+    with tempfile.TemporaryDirectory(prefix="agile-claude-build-") as tmp:
+        build = Path(tmp) / "marketplace"
+        subprocess.run([sys.executable, str(install_dir / "adapters/claude/build_plugin.py"),
+                        "--output", str(build), "--no-zip"], check=True)
+        # Project .mcp.json controls provider selection and explicit project root.
+        mcp = build / "plugins" / PLUGIN_NAME / ".mcp.json"
+        mcp.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        refresh_materialized_build_manifest(build, mcp)
+        _replace_owned_bundle(build, destination)
+    subprocess.run([claude, "plugin", "marketplace", "add", str(destination)], check=True)
+    subprocess.run([claude, "plugin", "install", f"{PLUGIN_NAME}@agile-backlog-toolkit-local"], check=True)
     return True
 
 
 def register_cursor_plugin(install_dir: Path) -> bool:
-    if not (Path.home() / ".cursor").is_dir():
+    home = Path(os.environ.get("CURSOR_HOME", Path.home() / ".cursor")).expanduser()
+    if not home.is_dir() and not shutil.which("cursor-agent"):
         return False
-    proot = plugin_root(install_dir)
-    manifest = _load_plugin_manifest(proot)
-    version = manifest.get("version", "0.0.0")
-
-    marketplace_link = Path.home() / ".cursor" / "plugins" / "marketplaces" / "local" / MARKETPLACE_NAME
-    marketplace_link.parent.mkdir(parents=True, exist_ok=True)
-    if marketplace_link.is_symlink():
-        marketplace_link.unlink()
-    shutil.copytree(install_dir, marketplace_link, dirs_exist_ok=True)
-
-    cache_dir = (
-        Path.home()
-        / ".cursor"
-        / "plugins"
-        / "cache"
-        / "local"
-        / MARKETPLACE_NAME
-        / PLUGIN_NAME
-        / version
-    )
-    copy_plugin_bundle(proot, cache_dir)
-    plugin_meta = {k: manifest[k] for k in ("name", "description", "version", "author") if k in manifest}
-    (cache_dir / ".claude-plugin").mkdir(exist_ok=True)
-    (cache_dir / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps(plugin_meta, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    # Cursor CLI discovers native skills independently of plugin cache loading.
-    link_cli_skills(proot, Path.home() / ".cursor" / "skills")
+    with tempfile.TemporaryDirectory(prefix="agile-cursor-build-") as tmp:
+        build = Path(tmp) / "marketplace"
+        subprocess.run([sys.executable, str(install_dir / "adapters/cursor/build_plugin.py"),
+                        "--output", str(build), "--no-zip"], check=True)
+        source = build / "plugins" / PLUGIN_NAME
+        (source / ".mcp.json").write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        _replace_owned_bundle(source, home / "plugins" / "local" / PLUGIN_NAME)
     return True
 
 
 def register_codex_plugin(install_dir: Path) -> bool:
-    proot = plugin_root(install_dir)
-    manifest = _load_plugin_manifest(proot)
-    version = manifest.get("version", "0.0.0")
-
-    codex_plugins = Path.home() / ".codex" / "plugins" / PLUGIN_NAME
-    copy_plugin_bundle(proot, codex_plugins)
-    clean_manifest = {k: manifest[k] for k in ("name", "version", "description", "author") if k in manifest}
-    (codex_plugins / "plugin.json").write_text(json.dumps(clean_manifest, indent=2) + "\n", encoding="utf-8")
-    (codex_plugins / "installed_version.json").write_text(
-        json.dumps({"version": version}) + "\n",
-        encoding="utf-8",
-    )
-
-    marketplace_path = Path.home() / ".agents" / "plugins" / "marketplace.json"
-    marketplace: dict = {
-        "name": "personal",
-        "interface": {"displayName": "Personal"},
-        "plugins": [],
-    }
-    if marketplace_path.is_file():
-        try:
-            marketplace = json.loads(marketplace_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            pass
-
-    marketplace.setdefault("name", "personal")
-    marketplace.setdefault("interface", {"displayName": "Personal"})
-    plugins = marketplace.setdefault("plugins", [])
-    plugins[:] = [p for p in plugins if p.get("name") not in {PLUGIN_NAME, MARKETPLACE_NAME}]
-    plugins.append(
-        {
-            "name": PLUGIN_NAME,
-            "source": {"source": "local", "path": str(proot)},
-            "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-            "category": "Productivity",
-        }
-    )
-
-    marketplace_path.parent.mkdir(parents=True, exist_ok=True)
-    marketplace_path.write_text(json.dumps(marketplace, indent=2) + "\n", encoding="utf-8")
+    """Use the native plugin CLI, not a private approximation of its registry."""
+    codex = shutil.which("codex")
+    if not codex:
+        raise ValueError("Codex CLI not found; install Codex before selecting this host.")
+    home = Path.home()
+    codex_home = Path(os.environ.get("CODEX_HOME", home / ".codex")).expanduser()
+    codex_home.mkdir(parents=True, exist_ok=True)
+    destination = Path(os.environ.get("AGENTS_HOME", home / ".agents")).expanduser() / "plugins" / "agile-backlog-toolkit-codex-marketplace"
+    with tempfile.TemporaryDirectory(prefix="agile-codex-build-") as tmp:
+        build = Path(tmp) / "marketplace"
+        subprocess.run(
+            [sys.executable, str(install_dir / "adapters/codex/build_plugin.py"),
+             "--output", str(build), "--no-zip"], check=True,
+        )
+        # The host package's server starts in the project workspace. Use the durable
+        # runtime instead of a Claude-only variable or a temporary build location.
+        mcp = build / "plugins" / PLUGIN_NAME / ".mcp.json"
+        mcp.write_text(json.dumps({"mcpServers": {"agile-backlog-toolkit-orchestrator": {
+            "command": sys.executable, "args": ["-m", "orchestrator_core", "mcp"],
+            "env": {"PYTHONPATH": str(install_dir.resolve())}
+        }}}, indent=2) + "\n", encoding="utf-8")
+        refresh_materialized_build_manifest(build, mcp)
+        _replace_owned_bundle(build, destination)
+    subprocess.run([codex, "plugin", "marketplace", "add", str(destination)], check=True)
+    subprocess.run([codex, "plugin", "add", f"{PLUGIN_NAME}@agile-backlog-toolkit-local"], check=True)
+    retire_legacy_codex_registration(codex_home / "config.toml")
     return True
 
 
+def retire_legacy_codex_registration(path: Path) -> None:
+    """Disable duplicate old native registrations, retaining caches and user settings."""
+    if not path.is_file():
+        return
+    original = path.read_text(encoding="utf-8")
+    config = tomllib.loads(original)
+    old_refs = {f"{PLUGIN_NAME}@personal", f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"}
+    refs = {ref for ref, entry in config.get("plugins", {}).items()
+            if ref in old_refs and entry.get("enabled") is True}
+    sections = re.split(r"(?m)(?=^\s*\[)", original)
+    for index, section in enumerate(sections):
+        match = re.match(r'\s*\[plugins\."([^"]+)"\]', section)
+        if match and match.group(1) in refs:
+            sections[index] = re.sub(r"(?m)^(\s*enabled\s*=\s*)true\b", r"\g<1>false", section)
+    candidate = "".join(sections)
+    parsed = tomllib.loads(candidate)
+    if any(parsed.get("plugins", {}).get(ref, {}).get("enabled") for ref in refs):
+        raise ValueError("Unable to safely retire a duplicate legacy Codex plugin registration.")
+    if candidate != original:
+        path.write_text(candidate, encoding="utf-8")
+    # Old direct orchestrator aliases are identified by their exact Agile runtime paths.
+    aliases = {key for key, value in parsed.get("mcp_servers", {}).items()
+               if key != MCP_ORCHESTRATOR and _owned_mcp(key, value, "")}
+    if aliases:
+        retained = [section for section in re.split(r"(?m)(?=^\s*\[)", candidate)
+                    if not _mcp_section_key(section) in aliases]
+        candidate = "".join(retained)
+        actual = tomllib.loads(candidate)
+        if actual.get("mcp_servers", {}) != {key: value for key, value in parsed.get("mcp_servers", {}).items() if key not in aliases}:
+            raise ValueError("Unable to safely retire duplicate legacy Codex MCP aliases.")
+        path.write_text(candidate, encoding="utf-8")
+
+
 def register_antigravity_plugin(install_dir: Path) -> bool:
+    if not (Path.home() / ".gemini").is_dir():
+        return False
     proot = plugin_root(install_dir)
     manifest = _load_plugin_manifest(proot)
     version = manifest.get("version", "0.0.0")
@@ -505,10 +394,7 @@ def register_antigravity_plugin(install_dir: Path) -> bool:
     ide_plugins = Path.home() / ".gemini" / "antigravity-ide" / "plugins"
     if ide_plugins.is_dir():
         plugin_dir = ide_plugins / f"{author}.{PLUGIN_NAME}.{PLUGIN_NAME}"
-        if plugin_dir.exists():
-            shutil.rmtree(plugin_dir)
-        plugin_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(proot / "skills", plugin_dir / "skills", ignore=_COPY_IGNORE)
+        copy_plugin_bundle(proot, plugin_dir)
         (plugin_dir / "plugin.json").write_text(
             json.dumps({"name": PLUGIN_NAME, "description": description, "disabled": False}),
             encoding="utf-8",
@@ -536,7 +422,7 @@ def register_antigravity_plugin(install_dir: Path) -> bool:
 def register_hosts(install_dir: Path, targets: list[str]) -> list[str]:
     registered: list[str] = []
     handlers = {
-        "claude": lambda: register_claude_plugin(install_dir) and register_known_marketplace(install_dir),
+        "claude": lambda: register_claude_plugin(install_dir),
         "cursor": lambda: register_cursor_plugin(install_dir),
         "codex": lambda: register_codex_plugin(install_dir),
         "antigravity": lambda: register_antigravity_plugin(install_dir),
@@ -556,37 +442,90 @@ def register_hosts(install_dir: Path, targets: list[str]) -> list[str]:
             print(f"    ✓ {labels[target]}")
             registered.append(target)
         else:
-            print(f"    ! {labels[target]} skipped (host not present or registration failed)", file=sys.stderr)
+            raise ValueError(f"{labels[target]} registration failed; select installed hosts.")
     return registered
 
 
-def materialize_project_hosts(project_dir: Path, proot: Path, targets: list[str]) -> list[Path]:
-    """Create independent project-local plugin copies for the three required hosts."""
-    written: list[Path] = []
-    for target in targets:
-        relpath = PROJECT_HOST_PLUGIN_DIRS.get(target)
-        if relpath is None:
-            continue
-        destination = project_dir / relpath
-        written.append(assemble_host_tree(proot, destination, target))
-    return written
+MCP_ORCHESTRATOR = "agile-backlog-toolkit-orchestrator"
+_MCP_JSON_HOSTS = frozenset({"claude", "antigravity"})
 
 
-def merge_json_mcp(path: Path, servers: dict[str, dict]) -> None:
-    existing: dict = {"mcpServers": {}}
-    if path.is_file():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            existing = {"mcpServers": {}}
-    merged = existing.setdefault("mcpServers", {})
-    merged.update(servers)
+def _owned_mcp(key: str, config: dict, previous_provider: str) -> bool:
+    if key == MCP_ORCHESTRATOR:
+        return config.get("args") == ["-m", "orchestrator_core", "mcp"]
+    if key in {"agile-workflow-orchestrator", "orchestrator"}:
+        return any(name in json.dumps(config) for name in ("agile-backlog-toolkit", "agile-workflow-marketplace"))
+    if key == "linear":
+        return previous_provider in {"linear", "both"} and config.get("url") == LINEAR_MCP_URL
+    if key == "azure-devops":
+        return previous_provider in {"azure", "both"} and any(
+            token in json.dumps(config) for token in ("@azure-devops/mcp", "azure-devops-mcp")
+        )
+    return False
+
+
+def _owned_entries(existing: dict, previous_provider: str, previous_owned: dict | None) -> dict:
+    return {key: value for key, value in existing.items() if
+            (_owned_mcp(key, value, previous_provider if previous_owned is None else "")
+             or (previous_owned is not None and previous_owned.get(key) == value))}
+
+
+def _merged_servers(existing: dict, selected: dict, previous_provider: str,
+                    previous_owned: dict | None = None) -> tuple[dict, dict]:
+    owned = _owned_entries(existing, previous_provider, previous_owned)
+    retained = {key: value for key, value in existing.items() if key not in owned}
+    for key, value in selected.items():
+        if key in retained and retained[key] != value:
+            raise ValueError(f"MCP server {key!r} already has an unrelated configuration; preserved it. Rename that server or select a compatible provider, then retry.")
+    # Reusing an identical independently configured provider does not make it ours.
+    managed = {key: value for key, value in selected.items() if key not in retained}
+    return {**retained, **selected}, managed
+
+
+def merge_json_mcp(path: Path, servers: dict[str, dict], previous_provider: str = "",
+                   previous_owned: dict | None = None) -> dict:
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    merged, managed = _merged_servers(existing.get("mcpServers", {}), servers, previous_provider, previous_owned)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({**existing, "mcpServers": merged}, indent=2) + "\n", encoding="utf-8")
+    return managed
 
 
-# Hosts that read Claude/Codex-style project `.mcp.json` (not Cursor's `.cursor/mcp.json`).
-_MCP_JSON_HOSTS = frozenset({"claude", "codex", "antigravity"})
+def _mcp_section_key(section: str) -> str | None:
+    match = re.match(r'\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))(?:\.|\])', section)
+    return (match.group(1) or match.group(2)) if match else None
+
+
+def wire_codex_mcp(path: Path, selected: dict[str, dict], previous_provider: str,
+                   previous_owned: dict | None = None) -> dict:
+    """Write native project TOML, leaving other tables and comments untouched."""
+    original = path.read_text(encoding="utf-8") if path.is_file() else ""
+    existing = tomllib.loads(original).get("mcp_servers", {})
+    merged, managed = _merged_servers(existing, selected, previous_provider, previous_owned)
+    removed = set(_owned_entries(existing, previous_provider, previous_owned))
+    sections = re.split(r"(?m)(?=^\s*\[)", original)
+    # Each table, including the env subtable, belongs to exactly one server.
+    contents = "".join(section if _mcp_section_key(section) not in removed else
+                       "".join(line for line in section.splitlines(keepends=True) if line.lstrip().startswith("#"))
+                       for section in sections).rstrip()
+    for key, entry in selected.items():
+        if key in existing and key not in removed:
+            continue
+        contents += f'\n\n[mcp_servers."{key}"]\n'
+        for field, value in entry.items():
+            if field != "env":
+                contents += f"{field} = {json.dumps(value)}\n"
+        if entry.get("env"):
+            contents += f'[mcp_servers."{key}".env]\n'
+            contents += "".join(f"{name} = {json.dumps(value)}\n" for name, value in entry["env"].items())
+    candidate = contents.strip() + "\n"
+    # Parse before replacing, including arbitrary pre-existing user configuration.
+    if tomllib.loads(candidate).get("mcp_servers", {}) != merged:
+        raise ValueError(f"Could not safely update native Codex MCP configuration: {path}")
+    if candidate.strip() or path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(candidate, encoding="utf-8")
+    return managed
 
 
 def resolve_tool_paths(*names: str) -> dict[str, str]:
@@ -687,7 +626,7 @@ def write_cursor_azure_wrapper(
     command, args = azure_mcp_launch(
         azure_org=azure_org, node_path=node_path, npx_path=npx_path, entrypoint=entrypoint
     )
-    quoted = " ".join(f'"{arg}"' for arg in args)
+    quoted = " ".join(shlex.quote(arg) for arg in args)
     script.write_text(
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
@@ -762,7 +701,15 @@ def wire_project_mcp(
     targets: list[str],
     enable_azure: bool,
     enable_linear: bool = False,
-) -> None:
+) -> dict:
+    manifest_path = project_dir / ".agile-backlog-toolkit.install.json"
+    previous = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    previous_provider = previous.get("provider_mode", "")
+    previous_hosts = previous.get("hosts", [])
+    previous_bindings = previous.get("mcp_bindings")
+    bindings = {}
+    def record_for(relative: str) -> dict | None:
+        return previous_bindings.get(relative, {}) if previous_bindings is not None else None
     proot = plugin_root(install_dir).resolve()
     required_tools = ("python3", "npx") if enable_azure else ("python3",)
     tool_paths = resolve_tool_paths(*required_tools)
@@ -794,14 +741,27 @@ def wire_project_mcp(
     )
 
     if _MCP_JSON_HOSTS.intersection(targets):
-        merge_json_mcp(project_dir / ".mcp.json", claude_servers)
+        bindings[".mcp.json"] = merge_json_mcp(project_dir / ".mcp.json", claude_servers, previous_provider, record_for(".mcp.json"))
         print("    ✓ project .mcp.json")
+    elif (project_dir / ".mcp.json").is_file() and set(previous_hosts) & {"claude", "codex", "antigravity"}:
+        bindings[".mcp.json"] = merge_json_mcp(project_dir / ".mcp.json", {}, previous_provider, record_for(".mcp.json"))
+
+    if "codex" in targets:
+        # The canonical plugin and project server share a name; Codex uses the
+        # trusted project binding when available, with one visible server.
+        bindings[".codex/config.toml"] = wire_codex_mcp(project_dir / ".codex/config.toml", claude_servers, previous_provider, record_for(".codex/config.toml"))
+        print("    ✓ native Codex project MCP (one orchestrator, selected providers)")
+    elif "codex" in previous_hosts and (project_dir / ".codex/config.toml").is_file():
+        bindings[".codex/config.toml"] = wire_codex_mcp(project_dir / ".codex/config.toml", {}, previous_provider, record_for(".codex/config.toml"))
 
     if "cursor" in targets:
-        merge_json_mcp(project_dir / ".cursor" / "mcp.json", cursor_servers)
+        bindings[".cursor/mcp.json"] = merge_json_mcp(project_dir / ".cursor/mcp.json", cursor_servers, previous_provider, record_for(".cursor/mcp.json"))
         print("    ✓ project .cursor/mcp.json")
         if cursor_wrapper:
             print("    ✓ project .cursor/bin/azure-devops-mcp.sh")
+    elif "cursor" in previous_hosts and (project_dir / ".cursor" / "mcp.json").is_file():
+        bindings[".cursor/mcp.json"] = merge_json_mcp(project_dir / ".cursor/mcp.json", {}, previous_provider, record_for(".cursor/mcp.json"))
+    return bindings
 
 
 def install_cli(install_dir: Path) -> Path:
@@ -812,9 +772,11 @@ def install_cli(install_dir: Path) -> Path:
     python3 = resolve_tool_paths("python3")["python3"]
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
-export PYTHONPATH="{proot}"${{PYTHONPATH:+:$PYTHONPATH}}
-exec {python3!r} -m orchestrator_core "$@"
+export PYTHONPATH={shlex.quote(str(proot))}${{PYTHONPATH:+:$PYTHONPATH}}
+exec {shlex.quote(python3)} -m orchestrator_core "$@"
 """
+    if target.is_symlink() or (target.exists() and "orchestrator_core" not in target.read_text(encoding="utf-8", errors="replace")):
+        raise ValueError(f"Refusing to overwrite existing unrelated CLI launcher: {target}")
     target.write_text(script, encoding="utf-8")
     target.chmod(0o755)
     return target
@@ -842,6 +804,7 @@ def write_install_manifest(
     azure_org: str | None,
     version: str,
     hosts: list[str],
+    mcp_bindings: dict | None = None,
 ) -> Path:
     path = project_dir / ".agile-backlog-toolkit.install.json"
     payload = {
@@ -852,6 +815,7 @@ def write_install_manifest(
         "install_dir": str(install_dir.resolve()),
         "hosts": hosts,
         "installed_at": _now_iso(),
+        "mcp_bindings": mcp_bindings or {},
     }
     if azure_org:
         payload["azure_devops_org"] = azure_org
@@ -912,8 +876,8 @@ def write_project_config(
 
 def validate_azure_org(org: str) -> str:
     org = org.strip()
-    if not org or re.search(r"\s", org):
-        raise ValueError("Azure DevOps org must be a single slug (no spaces).")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", org):
+        raise ValueError("Azure DevOps org must be a single alphanumeric slug (hyphens and underscores allowed).")
     return org
 
 
@@ -941,12 +905,9 @@ def run_install(
     print(f"[*] Agent targets: {', '.join(targets)}")
 
     hosts = register_hosts(install_dir, targets)
-    host_bundles = materialize_project_hosts(project_dir, plugin_root(install_dir), targets)
-    for bundle in host_bundles:
-        print(f"    ✓ host bundle {bundle}")
 
     print(f"[*] Wiring MCP servers for {project_dir} …")
-    wire_project_mcp(
+    bindings = wire_project_mcp(
         project_dir,
         install_dir=install_dir,
         azure_org=azure_org,
@@ -970,6 +931,7 @@ def run_install(
         azure_org=azure_org,
         version=version,
         hosts=hosts,
+        mcp_bindings=bindings,
     )
     print(f"[*] Install manifest → {manifest}")
 
@@ -996,12 +958,15 @@ def run_install(
     print(f"  Azure org   : {azure_org or '(unset)'}")
     print(f"  Artifacts   : {artifacts_path or '(unset — asked on first use)'}")
     print(f"  Hosts       : {', '.join(hosts) if hosts else '(none)'}")
-    print(f"  CLI         : agile-backlog-toolkit")
+    print(f"  CLI         : {cli_path}")
+    if str(cli_path.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+        print(f"    Add {cli_path.parent} to PATH to invoke the CLI by name.")
     print("\nNext steps:")
-    print("  1. Restart your agent host(s) to load skills and MCP servers.")
+    print("  1. Restart your agent host(s) and trust the project if the host requests it.")
     print("  2. Run: agile-backlog-toolkit config --show")
-    if "codex" in hosts:
-        print("  3. Codex: codex plugin add agile-backlog-toolkit@personal  (if not already installed)")
+    if provider_mode != "local":
+        print("  3. Authenticate the selected provider in your host; provider credentials were not verified.")
+
     return 0
 
 
@@ -1011,15 +976,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--install-dir",
-        default=str(INSTALL_DIR),
-        help=f"Marketplace install location (default: {INSTALL_DIR})",
+        default=None,
+        help=f"Marketplace install location (first install default: {INSTALL_DIR}; existing choice retained)",
     )
     parser.add_argument("--project-dir", help="Project directory to wire (default: prompt or cwd)")
     parser.add_argument("--azure-org", help="Azure DevOps organization slug")
     parser.add_argument(
         "--provider",
         choices=("local", "azure", "linear", "both"),
-        help="Integration mode to wire. Defaults to local when omitted.",
+        help="Integration mode to wire. Existing project choice is retained; defaults to local.",
     )
     parser.add_argument(
         "--azure-project",
@@ -1040,12 +1005,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--artifacts-path",
-        help="Where local artifacts should be written. Optional; asked for on first use. "
-        "The installer never creates this directory.",
+        help="Where local artifacts should be written. "
+        "Defaults to AI_Codex on first install; existing project choices are retained.",
     )
     parser.add_argument(
         "--target",
-        default="all-agents",
+        default=None,
         help=f"Comma-separated hosts to register: {', '.join(ALL_TARGETS)}, or all-agents (default)",
     )
     parser.add_argument(
@@ -1057,7 +1022,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--from-source",
         action="store_true",
-        help="Use the repository checkout as install dir (skip copy to ~/.agile-backlog-toolkit)",
+        help=argparse.SUPPRESS,
     )
     return parser.parse_args(argv)
 
@@ -1065,133 +1030,61 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     source_root = Path(__file__).resolve().parent.parent
-    install_dir = source_root if args.from_source else Path(args.install_dir).expanduser().resolve()
     project_dir = Path(args.project_dir).expanduser().resolve() if args.project_dir else Path.cwd().resolve()
-
-    print("========================================")
-    print(" agile-backlog-toolkit installer")
-    print("========================================\n")
-
-    stage_parent = Path(tempfile.mkdtemp(prefix="agile-backlog-toolkit-stage-"))
-    staged_root = stage_parent / "package"
+    print("=== Agile Backlog Toolkit | full stack ===")
     try:
-        shutil.copytree(source_root, staged_root, ignore=_COPY_IGNORE)
-    except OSError as exc:
-        print(f"error: could not stage package: {exc}", file=sys.stderr)
-        _remove_path(stage_parent)
-        return 1
-    stage_errors = validate_source_package(staged_root)
-    if stage_errors:
-        for error in stage_errors:
-            print(f"error: {error}", file=sys.stderr)
-        _remove_path(stage_parent)
-        return 1
-
-    try:
-        targets = parse_targets(args.target, non_interactive=args.yes)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
-    default_org = read_azure_org_from_mcp(project_dir / ".mcp.json")
-    if not default_org:
-        default_org = read_azure_org_from_mcp(Path.home() / ".cursor" / "mcp.json")
-    if not default_org:
-        default_org = read_azure_org_from_mcp(source_root / ".mcp.json")
-
-    provider_mode = (args.provider or "").strip().lower() if args.provider else ""
-    if not provider_mode:
-        if args.azure_org:
-            provider_mode = "azure"
-        elif args.linear_team:
-            provider_mode = "linear"
-        else:
-            provider_mode = "local" if args.yes else _prompt(
-                "Integration (local, azure, linear, or both)", "local"
-            ).strip().lower()
-    if provider_mode not in {"local", "azure", "linear", "both"}:
-        print("error: integration must be local, azure, linear, or both", file=sys.stderr)
-        _remove_path(stage_parent)
-        return 1
-
-    if args.yes:
-        if provider_mode in {"azure", "both"} and not (args.azure_org or default_org):
-            print("error: --azure-org is required when Azure is selected with -y", file=sys.stderr)
-            return 1
-        azure_org = (
-            validate_azure_org(args.azure_org or default_org)
-            if provider_mode in {"azure", "both"} and (args.azure_org or default_org)
-            else None
-        )
-    else:
-        detected = detect_hosts()
-        if detected:
-            print(f"Detected agent hosts: {', '.join(detected)}\n")
-        project_input = args.project_dir or _prompt("Project directory to wire", str(project_dir))
-        project_dir = Path(project_input).expanduser().resolve()
-        if (
-            not args.project_dir
-            and project_dir.resolve() == source_root.resolve()
-            and not _yes_no(
-                "Project directory is the marketplace checkout itself. Wire MCP here?",
-                default=False,
-            )
+        if not args.yes and not args.project_dir:
+            project_dir = Path(_prompt("Project directory", str(project_dir))).expanduser().resolve()
+        if not project_dir.is_dir() or project_dir == source_root:
+            raise ValueError("Specify an existing application project directory with --project-dir.")
+        config_path = project_dir / ".agile-backlog-toolkit/config.json"
+        manifest_path = project_dir / ".agile-backlog-toolkit.install.json"
+        existing = json.loads(config_path.read_text()) if config_path.is_file() else {}
+        prior = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+        install_dir = source_root if args.from_source else Path(args.install_dir or prior.get("install_dir") or INSTALL_DIR).expanduser().resolve()
+        if not args.from_source and (
+            install_dir == project_dir or install_dir in project_dir.parents or project_dir in install_dir.parents
+            or install_dir in source_root.parents or source_root in install_dir.parents
         ):
-            print("error: specify --project-dir to your application monorepo.", file=sys.stderr)
-            return 1
+            raise ValueError("Install location must be separate from the project and source checkout.")
+        default_targets = ",".join(prior.get("hosts", [])) or ",".join(detect_hosts()) or "all-agents"
+        targets = parse_targets(args.target or (default_targets if args.yes else _prompt("Agent hosts (comma separated)", default_targets)), non_interactive=args.yes)
+        default_provider = ("azure" if args.azure_org else "linear" if args.linear_team else existing.get("provider_mode", "local"))
+        provider_mode = args.provider or (default_provider if args.yes else _prompt("Tracker (local, azure, linear, or both)", default_provider))
+        if provider_mode not in {"local", "azure", "linear", "both"}:
+            raise ValueError("Tracker must be local, azure, linear, or both.")
         azure_org = None
         if provider_mode in {"azure", "both"}:
-            azure_org = validate_azure_org(
-                args.azure_org or _prompt("Azure DevOps organization slug", default_org or "")
-            )
-        if provider_mode in {"linear", "both"} and not args.linear_team:
-            args.linear_team = _prompt("Linear team identifier (optional)", "") or None
-        if not args.from_source and install_dir.resolve() != source_root.resolve():
-            if not _yes_no(f"Install marketplace copy to {install_dir}?", default=True):
-                install_dir = source_root
-                print(f"    → Using source checkout: {install_dir}")
-
-    azure_org_for_install = azure_org if provider_mode in {"azure", "both"} else None
-
-    old_state = managed_state(project_dir, install_dir, source_root)
-    if old_state:
-        print("Detected plugin-managed state:")
-        for entry in old_state:
-            print(f"  - {entry}")
-        if args.yes:
-            print(
-                "error: an older installation requires an interactive clean replacement",
-                file=sys.stderr,
-            )
-            _remove_path(stage_parent)
-            return 1
-        if not replacement_choice():
-            print("Installation aborted; no managed state was changed.")
-            _remove_path(stage_parent)
+            saved_org = args.azure_org or (existing.get("azure") or {}).get("org")
+            if not saved_org and args.yes:
+                raise ValueError("--azure-org is required when selecting Azure for the first time.")
+            azure_org = validate_azure_org(saved_org or _prompt("Azure DevOps organization slug"))
+        artifacts_path = args.artifacts_path or existing.get("artifacts_path") or "AI_Codex"
+        if not args.yes and not args.artifacts_path:
+            artifacts_path = _prompt("Local artifacts path", artifacts_path)
+        for host in targets:
+            if host in {"codex", "claude"} and not shutil.which(host):
+                raise ValueError(f"{host} CLI is required for native plugin registration.")
+        print(f"Project: {project_dir}\nHosts: {', '.join(targets)}\nTracker: {provider_mode}\nArtifacts: {artifacts_path}\nRuntime: {install_dir}")
+        if not args.yes and not _yes_no("Install or update the full stack?", default=True):
+            print("Installation cancelled; nothing changed.")
             return 0
-        remove_managed_state(project_dir, install_dir, source_root)
-
-    try:
-        result = run_install(
-            azure_project=args.azure_project,
-            azure_team=args.azure_team,
-            azure_process=args.azure_process,
-            linear_team=args.linear_team,
-            source_root=source_root if args.from_source else staged_root,
-            install_dir=install_dir,
-            project_dir=project_dir,
-            provider_mode=provider_mode,
-            azure_org=azure_org_for_install,
-            artifacts_path=args.artifacts_path,
-            targets=targets,
-            skip_copy=args.from_source or install_dir.resolve() == source_root.resolve(),
-        )
-        _remove_path(stage_parent)
-        return result
+        with tempfile.TemporaryDirectory(prefix="agile-backlog-toolkit-stage-") as tmp:
+            staged = Path(tmp) / "package"
+            shutil.copytree(source_root, staged, ignore=_COPY_IGNORE)
+            errors = validate_source_package(staged)
+            if errors:
+                raise ValueError("; ".join(errors))
+            return run_install(
+                source_root=source_root if args.from_source else staged,
+                install_dir=install_dir, project_dir=project_dir, provider_mode=provider_mode,
+                azure_org=azure_org, artifacts_path=artifacts_path, targets=targets,
+                azure_project=args.azure_project, azure_team=args.azure_team,
+                azure_process=args.azure_process, linear_team=args.linear_team,
+                skip_copy=args.from_source or install_dir == source_root,
+            )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        remove_managed_state(project_dir, install_dir, source_root)
-        _remove_path(stage_parent)
-        print(f"error: fresh installation failed and partial managed state was removed: {exc}", file=sys.stderr)
+        print(f"error: installation did not complete: {exc}\nCorrect the error and rerun install.sh. Project work files were not removed.", file=sys.stderr)
         return 1
 
 

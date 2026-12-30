@@ -77,8 +77,8 @@ is deterministic and lives in the orchestrator, so the same Story always yields 
    - `work_get_team_capacity` for that iteration → `capacities`
    - `work_get_team_settings` → `team_settings`
    - `wit_get_work_items_for_iteration` → `work_items` (so existing commitments count)
-2. **Write the Task list** as JSON: `story_id`, `story_points`, `assignee`, `iteration_ref`, and
-   `tasks[]` of `{id, title, current_hours}`. Pass a `weight` per Task only when the Implementation
+2. **Write the Task list** as JSON: `provider` (the selected destination), `story_id`, `story_points`, `assignee`, `iteration_ref`, and
+   `tasks[]` of `{id, title, task_role, current_hours}`. Pass a `weight` per Task only when the Implementation
    Plan says one is materially larger; otherwise the role default applies.
 3. **Run it:**
 
@@ -88,16 +88,19 @@ bin/agile-backlog-toolkit estimate-breakdown --input <tasks>.json --payloads <sp
 
 Exit codes: `0` estimated and fits, `2` **blocked** (see below), `1` could not run.
 
-The command prints the per-Task figures, the assignee's remaining capacity, and the exact field
-writes to apply — it writes nothing itself. Apply the printed `write_ops` in PHASE 4.
+The command prints the per-Task figures, the assignee's remaining capacity when available, and
+the proposed field writes — it writes nothing itself. Apply the printed `write_ops` in PHASE 4.
+Local Tasks use `effort_hours` in the same Markdown file and never require Azure capacity tools.
+Azure-specific payloads and field paths apply only when Azure is selected; do not treat hours
+as Linear story points or assume unavailable capacity is zero.
 
 Estimates are **applied, not negotiated** — they derive from the Story's points, so there is
 nothing for a person to approve item by item. What is not optional is telling them: relay the
 command's change report verbatim, naming every Task whose hours were set or changed.
 
 **Task weights.** `Breakdown` is a completion marker and carries **no hours**; `Staging` and
-`Review` take a lighter share than implementation work. That is handled automatically from the
-Task titles — override with an explicit `weight` only when you have read the plan and know better.
+`Review` take a lighter share than implementation work. Use the declared Task role; titles
+are a fallback for older callers. Override with an explicit `weight` only when the plan justifies it.
 
 ### Capacity is a ceiling
 
@@ -158,8 +161,13 @@ When `destination` is `filesystem` or `both`:
    Declare exactly one `task_role:` scalar for every Task: `delivery` for acceptance-criteria
    work, `staging`, `review`, or `breakdown` for the three workflow Tasks. Keep this role
    independent of the Task title or language. Operational Tasks do not invent product requirement IDs.
+   Set `plan_ref` to the exact selected implementation plan path. Use the approved `task_refs`
+   from that plan. If a referenced Task already exists, check its parent and role and reuse it;
+   do not rewrite an enriched Task as a raw draft.
 4. Body: title heading + short description (WHAT for this atomic unit) + link/ref to `plan_path`
    and parent Story.
+   This is a raw Task draft, not final refinement. The native `refine-backlog` driver
+   enriches selected Tasks in place and validates their final contents.
 
 ### Azure Task board
 

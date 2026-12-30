@@ -6,6 +6,7 @@
       "title": "Backlog",
       "description": "Decompose parents, split oversized stories, generate work items, and break Stories into Tasks.",
       "skills": [
+        "refine-backlog",
         "decompose-backlog",
         "split-story",
         "generate-work-item",

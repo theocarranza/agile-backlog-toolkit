@@ -153,8 +153,9 @@ agile-workflow-marketplace/
         └── auto-fix-artifact/
 ```
 
-Installable via `/plugin marketplace add`. The `agile-backlog-toolkit` plugin name leaves room for
-sibling skills later (refinement, sprint planning, standalone backlog audit).
+The public installation entry is the complete `install.sh` described in the
+[README](../README.md). The native `refine-backlog` workflow composes the existing skills;
+see [orchestrator.md](./orchestrator.md) for its artifact-driven inspection contract.
 
 As of **v0.4.0**, the plugin also ships a deterministic Python orchestrator for
 `validate-artifact` and `auto-fix-artifact`. See [orchestrator.md](./orchestrator.md).

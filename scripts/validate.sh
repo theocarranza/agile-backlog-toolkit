@@ -19,6 +19,7 @@ NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$")
 PORTABLE_FM = frozenset({"name", "description", "license"})
 REQUIRED_SKILLS = (
     "amend-workitems",
+    "refine-backlog",
     "auto-fix-artifact",
     "decompose-backlog",
     "enrich-work-item",

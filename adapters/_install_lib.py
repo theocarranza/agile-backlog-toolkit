@@ -544,16 +544,9 @@ def print_next_steps(plan: Plan) -> None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Install or uninstall a host adapter plugin. "
-            "Plain install replaces any prior managed install of this plugin."
+            "Remove a legacy adapter installation. Full-stack installation uses root install.sh."
         ),
-        epilog=(
-            "Examples:\n"
-            "  python3 adapters/_install_lib.py --host cursor\n"
-            "  python3 adapters/_install_lib.py --host claude --dry-run\n"
-            "  python3 adapters/_install_lib.py --host codex --prefix /tmp/plugin-smoke\n"
-            "  python3 adapters/_install_lib.py --host claude --uninstall\n"
-        ),
+        epilog="python3 adapters/_install_lib.py --host claude --uninstall",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--host", choices=("cursor", "claude", "codex"), required=True)
@@ -569,6 +562,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> int:
+    if not args.uninstall:
+        print("Install via the root install.sh; adapter-only installation has been retired.", file=sys.stderr)
+        return 2
     root = Path(args.root).expanduser().resolve() if args.root else repo_root()
     prefix = Path(args.prefix).expanduser().resolve() if args.prefix else None
     return fold_either(

@@ -1,0 +1,15 @@
+{
+  "name": "refine-backlog",
+  "description": "Drive native Agile refinement from an idea or existing artifact through enriched, validated work items without duplicate artifacts or a separate workflow checkpoint.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "source": {"type": "string", "description": "Idea, design, or exact existing work-item reference"},
+      "destination": {"type": "string", "description": "Selected destination (default project configuration)"}
+    },
+    "required": ["source"]
+  },
+  "output_signature": {
+    "required": ["work_items", "plans", "validation", "unresolved"]
+  }
+}

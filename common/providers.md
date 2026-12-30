@@ -11,7 +11,10 @@ The permitted immediate links are Epic -> Feature -> User Story -> Task. Epic, F
 
 ## Local
 
-Persist the neutral frontmatter without translating identifiers.
+Persist the neutral frontmatter in the work-item file. Local items have no remote provider ID.
+For a child, `parent_id` is the exact project-relative Markdown path of the immediate parent.
+Read the same files back and validate the actual parent type. Reuse the same work-item document
+when enriching; do not create a separate local tracker copy.
 
 ## Azure DevOps
 
