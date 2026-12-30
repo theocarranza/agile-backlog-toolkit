@@ -7,9 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-30
+
+### Added
+
+- Add the native `refine-backlog` entry skill and read-only `inspect-artifact` CLI/MCP operation. The actual artifacts identify the next native refinement step; no separate workflow checkpoint is required.
+- Preserve work-item identity, original source, selected scope, hierarchy, plan references and acceptance-criterion traces throughout refinement.
+- Add deterministic driver regressions and an authenticated Codex qualification runner for idea, raw and refined work-item, partial breakdown, complete and recovery cases.
+
+### Changed
+
+- Provide one interactive or unattended full-stack installer for selected hosts, including the plugin, CLI, orchestrator, MCP registration and required provider integration; updates retain existing project choices.
+- Rewrite the README around the refinement journey, command examples, and installation.
+
+### Fixed
+
+- Local artifacts no longer require Azure configuration or fabricated provider IDs. Local hierarchy and estimates use their native fields.
+- Reject illegal nested Tasks, missing ancestors and unresolved or uncovered criteria before reporting completion. Reconcile existing work items instead of creating duplicates.
+
+### Qualification
+
+- Native regression, adapter packaging, static validation, isolated Codex installation and MCP discovery, and nine agent-driven local fixture cases passed. An authenticated Codex model run and live remote provider publication remain unverified.
+
+## [0.13.2] - 2026-12-29
+
 ### Fixed
 
 - Permit standalone Epics, Features and User Stories without artificial ancestors. Require a Story parent for Tasks and keep existing immediate-parent type rules when a parent is supplied.
+- Declare native delivery and operational Task roles.
 
 ## [0.13.0] - 2026-12-14
 

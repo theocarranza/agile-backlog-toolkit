@@ -41,6 +41,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("init", help="Scaffold .agentic/workflow_prompts mailbox")
 
+    inspect_p = sub.add_parser("inspect-artifact", help="Find the first unfinished refinement action from existing artifacts")
+    inspect_p.add_argument("--source", required=True, help="Idea text or local Markdown artifact path")
+    inspect_p.add_argument("--source-kind", choices=("auto", "idea", "path"), default="auto")
+    inspect_p.add_argument("--destination", help="Selected destination; default is project configuration")
+
     validate_p = sub.add_parser("validate", help="Validate an artifact draft (rule-based critic)")
     validate_p.add_argument("--file", required=True, help="Path to a draft markdown file")
     validate_p.add_argument("--persist", action="store_true", help="Write report to .agile-backlog-toolkit/reports/")
@@ -130,6 +135,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["ok"] else 1
 
     project_root = _project_root()
+    if args.command == "inspect-artifact":
+        from .refinement import inspect_artifact
+
+        result = inspect_artifact(project_root, args.source, source_kind=args.source_kind, destination=args.destination)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1 if result["status"] == "blocked" else 0
+
     skills_dir = Path(os.environ.get("ORCHESTRATOR_SKILLS_DIR", str(_default_skills_dir())))
     state_dir = _state_dir(project_root)
     engine = OrchestratorEngine(
@@ -267,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         if result["blocked"]:
             # Exit 2 distinguishes "cannot fit" from "failed to run".
             return 2
-        print("\n  Write these to Azure (nothing has been written yet):")
+        print("\n  Apply these estimated fields to the selected destination (nothing has been written yet):")
         for op in result["write_ops"]:
             for field, value in op["fields"].items():
                 print(f"    {op['item_id']}  {field} = {value}")
@@ -280,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
             config = load_project_config(project_root)
             azure_updates: dict[str, str] = {}
             artifacts_update: str | None = None
+            linear_team: str | None = None
             for assignment in args.assignments:
                 key, _, value = assignment.partition("=")
                 key, value = key.strip().lower(), value.strip()
@@ -288,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 if key in ("artifacts_path", "artifacts"):
                     artifacts_update = value
+                elif key == "linear.team":
+                    linear_team = value
                 elif key.startswith("azure."):
                     field = key.split(".", 1)[1]
                     if field in ("org", "project", "team", "process"):
@@ -295,9 +310,9 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         print(f"[!] Unknown azure key '{field}'; expected org, project, team or process.")
                 else:
-                    print(f"[!] Unknown key '{key}'; expected artifacts_path or azure.<field>.")
+                    print(f"[!] Unknown key '{key}'; expected artifacts_path, azure.<field>, or linear.team.")
 
-            config = config.with_azure(**azure_updates).with_artifacts_path(artifacts_update)
+            config = config.with_azure(**azure_updates).with_artifacts_path(artifacts_update).with_linear(team=linear_team)
             written = save_project_config(project_root, config)
             if written is None:
                 print(f"[!] Could not write {config_path(project_root)}")
@@ -308,20 +323,24 @@ def main(argv: list[str] | None = None) -> int:
         artifacts = config.resolve_artifacts_dir(project_root)
         print("Project configuration")
         print("=" * 60)
+        print(f"  provider_mode : {config.provider_mode}")
         print(f"  artifacts_path: {config.artifacts_path or '<unset — ask the user, never assume>'}")
         if artifacts:
             print(f"                  → {artifacts}{'' if artifacts.is_dir() else '  (does not exist yet)'}")
-        print(f"  azure.org     : {config.azure.org or '<unset>'}")
-        print(f"  azure.project : {config.azure.project or '<unset>'}")
-        print(f"  azure.team    : {config.azure.team or '<unset>'}")
-        print(f"  azure.process : {config.azure.process or '<unset (assumed agile)>'}")
+        if config.provider_mode in ("azure", "both"):
+            print(f"  azure.org     : {config.azure.org or '<unset>'}")
+            print(f"  azure.project : {config.azure.project or '<unset>'}")
+            print(f"  azure.team    : {config.azure.team or '<unset>'}")
+            print(f"  azure.process : {config.azure.process or '<unset (assumed agile)>'}")
+        if config.provider_mode in ("linear", "both"):
+            print(f"  linear.team   : {config.linear.team or '<unset>'}")
         print(f"  plugin state  : {_state_dir(project_root)}")
         print(f"  sources       : {', '.join(config.sources) or '<none — nothing configured>'}")
 
-        missing = config.missing(require_team=args.require_team)
+        missing = config.missing_for_provider(require_team=args.require_team)
         if missing:
             print(f"\n  Missing: {', '.join(missing)}")
-            print(f"  Set with: bin/agile-backlog-toolkit config --set azure.{missing[0]}=<value>")
+            print(f"  Set with: bin/agile-backlog-toolkit config --set {missing[0]}=<value>")
             return 1
         return 0
 

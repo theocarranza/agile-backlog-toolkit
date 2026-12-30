@@ -323,5 +323,42 @@ class TestPersistence(ConfigTestCase):
             self.assertIsNone(save_project_config(Path(tmpdir), ProjectConfig()))
 
 
+class TestSelectedProviderConfig(ConfigTestCase):
+    def test_local_configuration_does_not_require_azure(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from orchestrator_core.main import main
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _write(config_path(root), {"provider_mode": "local", "artifacts_path": "docs/backlog"})
+            with patch.dict(os.environ, {"CODEX_PROJECT_ROOT": str(root)}):
+                output = StringIO()
+                with redirect_stdout(output):
+                    status = main(["config", "--show"])
+                self.assertEqual(status, 0, output.getvalue())
+                self.assertNotIn("azure.", output.getvalue())
+
+    def test_remote_reports_its_own_requirements(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from orchestrator_core.main import main
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for mode, missing in (("azure", "azure.org, azure.project"), ("linear", "linear.team")):
+                with self.subTest(mode=mode):
+                    _write(config_path(root), {"provider_mode": mode})
+                    with patch.dict(os.environ, {"CODEX_PROJECT_ROOT": str(root)}):
+                        output = StringIO()
+                        with redirect_stdout(output):
+                            status = main(["config", "--show"])
+                        self.assertEqual(status, 1)
+                        self.assertIn(f"Missing: {missing}", output.getvalue())
+
+    def test_local_missing_path_reports_local_requirement(self):
+        self.assertEqual(ProjectConfig().missing_for_provider(), ["artifacts_path"])
+        self.assertEqual(ProjectConfig(artifacts_path="docs").missing_for_provider(require_team=True), [])
+
 if __name__ == "__main__":
     unittest.main()

@@ -94,29 +94,52 @@ def _word_count(text: str) -> int:
     return len([w for w in re.split(r"\s+", text.strip()) if w])
 
 
-def _extract_h2_headings(body: str) -> list[str]:
-    return [m.group(1).strip() for m in re.finditer(r"^#{2}\s+(.+)$", body, re.MULTILINE)]
+BodyFormat = Literal["raw_generate", "raw_task", "enriched_story", "enriched_feature", "enriched_epic", "enriched_task", "unknown"]
 
 
-BodyFormat = Literal["raw_generate", "enriched_story", "enriched_feature", "enriched_epic", "unknown"]
+def detect_body_format(record: ArtifactRecord) -> BodyFormat:
+    from .output_formats import (
+        EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE, GENERATE_SECTIONS_BY_LANGUAGE,
+        TASK_SECTIONS_BY_LANGUAGE, enriched_headings,
+    )
 
-
-def _detect_body_format(body: str) -> BodyFormat:
-    from .output_formats import ENRICH_EPIC_SECTIONS, ENRICH_FEATURE_SECTIONS
-
-    h2 = _extract_h2_headings(body)
-    if "Requisitos" in h2:
-        return "raw_generate"
-    all_story_sections = {
-        section for sections in STORY_SECTIONS_BY_LANGUAGE.values() for section in sections
+    headings = set(enriched_headings(record.body))
+    families = {
+        "User Story": ("enriched_story", STORY_SECTIONS_BY_LANGUAGE),
+        "Feature": ("enriched_feature", FEATURE_SECTIONS_BY_LANGUAGE),
+        "Epic": ("enriched_epic", EPIC_SECTIONS_BY_LANGUAGE),
+        "Task": ("enriched_task", TASK_SECTIONS_BY_LANGUAGE),
     }
-    if any(section in h2 for section in all_story_sections):
-        return "enriched_story"
-    if any(section in h2 for section in ENRICH_FEATURE_SECTIONS):
-        return "enriched_feature"
-    if any(section in h2 for section in ENRICH_EPIC_SECTIONS):
-        return "enriched_epic"
+    family = families.get(record.type)
+    if family and any(headings.intersection(labels) for labels in family[1].values()):
+        return family[0]
+    if record.type != "Task" and any(headings.intersection(labels) for labels in GENERATE_SECTIONS_BY_LANGUAGE.values()):
+        return "raw_generate"
+    if record.type == "Task":
+        return "raw_task"
     return "unknown"
+
+
+def resolve_local_parent(record: ArtifactRecord, project_root: Path) -> ArtifactRecord | None:
+    """Load the exact Markdown parent inside the project or its configured artifact directory."""
+    from .ingest import ingest_file
+    from .project_config import load_project_config
+
+    if not record.parent_id:
+        return None
+    reference = Path(record.parent_id)
+    if reference.suffix.lower() != ".md":
+        return None
+    try:
+        path = (project_root / reference).resolve()
+        artifacts_dir = load_project_config(project_root).resolve_artifacts_dir(project_root)
+        roots = (project_root.resolve(), artifacts_dir.resolve()) if artifacts_dir else (project_root.resolve(),)
+        if not any(path.is_relative_to(root) for root in roots) or path == record.source_path:
+            return None
+        parent = ingest_file(path)
+    except (OSError, UnicodeError, RuntimeError):
+        return None
+    return parent if parent.frontmatter.get("work_item_type") else None
 
 
 def _legacy_schema_message(frontmatter: dict[str, Any]) -> str | None:
@@ -201,6 +224,7 @@ def validate_artifact(
     *,
     hierarchy_parent_is_feature: bool | None = None,
     state_dir: Path | None = None,
+    project_root: Path | None = None,
 ) -> list[CheckResult]:
     """Rule-based validation mirroring validation-checks.md."""
     results: list[CheckResult] = []
@@ -253,114 +277,92 @@ def validate_artifact(
                 CheckResult(name, "SKIP", "source is Azure, not a local file", "STRUCTURAL")
             )
 
-    body_format = _detect_body_format(record.body)
+    from .output_formats import (
+        EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE, TASK_SECTIONS_BY_LANGUAGE,
+        enriched_content, enriched_headings, original_description, validate_generate_work_item_body,
+        validate_enrich_user_story_body, validate_ticket_structure_body, validate_enrich_feature_body,
+        validate_enrich_epic_body, validate_enrich_task_body,
+    )
+
+    body_format = detect_body_format(record)
 
     if body_format == "raw_generate":
-        from .output_formats import validate_generate_work_item_body
-
-        _append_format_validation(
-            results,
-            name="body-raw-generate-format",
-            fmt_result=validate_generate_work_item_body(record.body),
-        )
+        _append_format_validation(results, name="body-raw-generate-format",
+                                  fmt_result=validate_generate_work_item_body(record.body, language=language))
+    elif body_format.startswith("enriched_"):
+        validators = {
+            "enriched_epic": (validate_enrich_epic_body, EPIC_SECTIONS_BY_LANGUAGE[language]),
+            "enriched_feature": (validate_enrich_feature_body, FEATURE_SECTIONS_BY_LANGUAGE[language]),
+            "enriched_task": (validate_enrich_task_body, TASK_SECTIONS_BY_LANGUAGE[language]),
+            "enriched_story": (validate_enrich_user_story_body, tuple(
+                section_labels[key] for key in ("what", "why", "acceptance_criteria", "complexity", "original_description")
+            )),
+        }
+        validator, required = validators[body_format]
+        if body_format == "enriched_story" and all(_section_present(record.body, section) for section in story_sections):
+            validator, required = validate_ticket_structure_body, story_sections
+        _append_format_validation(results, name=f"body-{body_format.replace('_', '-')}-format",
+                                  fmt_result=validator(record.body, language=language))
+        all_labels = {
+            label for family in (EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE,
+                                 TASK_SECTIONS_BY_LANGUAGE, STORY_SECTIONS_BY_LANGUAGE)
+            for labels in family.values() for label in labels
+        }
+        own_labels = {label for family in (EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE,
+                                           TASK_SECTIONS_BY_LANGUAGE, STORY_SECTIONS_BY_LANGUAGE)
+                      for label in family[language]}
+        foreign = set(enriched_headings(record.body)).intersection(all_labels - own_labels)
+        if foreign:
+            results.append(CheckResult("body-enriched-language", "FAIL",
+                                       f"headings do not match {language}: {', '.join(sorted(foreign))}", "STRUCTURAL"))
+        for section in required:
+            content = enriched_content(record.body, section)
+            if not content:
+                results.append(CheckResult("body-enriched-content-present", "FAIL",
+                                           f"section {section} must contain meaningful content", "STRUCTURAL"))
+            elif section != section_labels["original_description"] and re.search(r"\{\{[^}]+\}\}", content):
+                results.append(CheckResult("body-enriched-content-present", "FAIL",
+                                           f"section {section} contains an unresolved template placeholder", "STRUCTURAL"))
+        acceptance = {
+            "enriched_feature": FEATURE_SECTIONS_BY_LANGUAGE[language][2],
+            "enriched_story": section_labels["acceptance_criteria"],
+            "enriched_task": section_labels["acceptance_criteria"],
+        }.get(body_format)
+        if acceptance and not re.search(r"(?m)^- \[[ xX]\] \S", enriched_content(record.body, acceptance)):
+            results.append(CheckResult("body-acceptance-criteria-present", "FAIL",
+                                       f"section {acceptance} requires a checkbox with content", "STRUCTURAL"))
     elif artifact_type == "User Story":
-        if body_format == "enriched_story":
-            from .output_formats import (
-                validate_enrich_user_story_body,
-                validate_ticket_structure_body,
-            )
-
-            fmt_result = (
-                validate_ticket_structure_body(record.body, language=language)
-                if all(_section_present(record.body, section) for section in story_sections)
-                else validate_enrich_user_story_body(record.body)
-            )
-            _append_format_validation(results, name="body-enriched-story-format", fmt_result=fmt_result)
-        else:
-            missing_sections: list[str] = []
-            for section in story_sections:
-                if not _section_present(record.body, section):
-                    missing_sections.append(section)
-                    results.append(
-                        CheckResult(
-                            f"body-section-missing: {section}",
-                            "FAIL",
-                            f"section `{section}` absent",
-                            "STRUCTURAL",
-                        )
-                    )
-            if not missing_sections:
-                results.append(
-                    CheckResult(
-                        "body-sections",
-                        "PASS",
-                        f"all {len(story_sections)} required sections present ({language})",
-                        "STRUCTURAL",
-                    )
-                )
-    elif artifact_type in {"Feature", "Task"}:
-        if body_format == "enriched_feature":
-            from .output_formats import validate_enrich_feature_body
-
-            _append_format_validation(
-                results,
-                name="body-enriched-feature-format",
-                fmt_result=validate_enrich_feature_body(record.body),
-            )
-        else:
-            title_ok = bool(record.title.strip())
-            desc_ok = bool(record.body.strip())
-            results.append(
-                CheckResult(
-                    "body-title-present",
-                    "PASS" if title_ok else "FAIL",
-                    "" if title_ok else "title is empty",
-                    "STRUCTURAL",
-                )
-            )
-            results.append(
-                CheckResult(
-                    "body-description-present",
-                    "PASS" if desc_ok else "FAIL",
-                    "" if desc_ok else "description is empty",
-                    "STRUCTURAL",
-                )
-            )
-    elif artifact_type == "Epic":
-        if body_format == "enriched_epic":
-            from .output_formats import validate_enrich_epic_body
-
-            _append_format_validation(
-                results,
-                name="body-enriched-epic-format",
-                fmt_result=validate_enrich_epic_body(record.body),
-            )
-        else:
-            title_ok = bool(record.title.strip())
-            desc_ok = bool(record.body.strip())
-            results.append(
-                CheckResult(
-                    "body-title-present",
-                    "PASS" if title_ok else "FAIL",
-                    "" if title_ok else "title is empty",
-                    "STRUCTURAL",
-                )
-            )
-            results.append(
-                CheckResult(
-                    "body-description-present",
-                    "PASS" if desc_ok else "FAIL",
-                    "" if desc_ok else "description is empty",
-                    "STRUCTURAL",
-                )
-            )
+        for section in story_sections:
+            if not _section_present(record.body, section):
+                results.append(CheckResult(f"body-section-missing: {section}", "FAIL",
+                                           f"section `{section}` absent", "STRUCTURAL"))
+    else:
+        description = re.sub(r"(?m)^# .+$", "", record.body, count=1).strip()
+        results.append(CheckResult("body-description-present", "PASS" if description else "FAIL",
+                                   "" if description else "description is empty", "STRUCTURAL"))
 
     if artifact_type == "Task" and record.parent_id is None:
         results.append(CheckResult("hierarchy-task-parent-required", "FAIL", "Task requires a Story parent", "HIERARCHY"))
-        hierarchy_story_ok = None
+        hierarchy_story_ok = False
     elif artifact_type == "User Story" and record.parent_id is None:
         results.append(CheckResult("hierarchy-story-root", "PASS", "Standalone Story", "HIERARCHY"))
         hierarchy_story_ok = True
+    elif artifact_type in ("Feature", "Epic") and record.parent_id is None:
+        results.append(CheckResult("hierarchy-root", "PASS", f"Standalone {artifact_type}", "HIERARCHY"))
+        hierarchy_story_ok = None
+    elif record.parent_id and record.source == "file" and (
+        record.provider == "local" or (record.provider in (None, "filesystem") and record.parent_id.endswith(".md"))
+    ):
+        root = project_root or (state_dir.parent if state_dir else Path.cwd())
+        parent = resolve_local_parent(record, root)
+        expected = {"Feature": "Epic", "User Story": "Feature", "Task": "User Story"}.get(artifact_type)
+        hierarchy_story_ok = bool(expected and parent and parent.type == expected)
+        names = {"Feature": "hierarchy-feature-parent-is-epic", "User Story": "hierarchy-story-parent-is-feature",
+                 "Task": "hierarchy-task-parent-is-story"}
+        results.append(CheckResult(names.get(artifact_type, "hierarchy-parent-invalid"),
+                                   "PASS" if hierarchy_story_ok else "FAIL",
+                                   "" if hierarchy_story_ok else f"parent {record.parent_id} must resolve to a {expected or 'valid root hierarchy'}",
+                                   "HIERARCHY"))
     elif record.source == "file" and not record.provider_id:
         results.append(
             CheckResult(
@@ -427,7 +429,7 @@ def validate_artifact(
                 "CONTENT",
             )
         )
-        desc_orig = _section_content(record.body, section_labels["original_description"])
+        desc_orig = original_description(record.body, section_labels["original_description"])
         results.append(
             CheckResult(
                 "content-descricao-original-present",
@@ -462,8 +464,8 @@ def validate_artifact(
     results.append(
         CheckResult(
             "dor-title-clear",
-            "PASS" if title_words > 5 else "FAIL",
-            f"{title_words} words" if title_words <= 5 else "",
+            "PASS" if title_words else "FAIL",
+            "" if title_words else "title is empty",
             "DoR",
         )
     )
@@ -503,13 +505,14 @@ def validate_artifact(
             dor_detail = ""
         elif hierarchy_story_ok is False:
             dor_link = "FAIL"
-            dor_detail = "hierarchy-story-parent-is-feature failed"
+            dor_detail = "parent hierarchy failed"
         else:
             dor_link = "SKIP"
             dor_detail = "hierarchy check skipped"
         results.append(
             CheckResult(
-                "dor-valid-root-story" if record.parent_id is None else "dor-linked-to-feature",
+                "dor-linked-to-story" if artifact_type == "Task" else
+                ("dor-valid-root-story" if record.parent_id is None else "dor-linked-to-feature"),
                 dor_link,
                 dor_detail,
                 "DoR",

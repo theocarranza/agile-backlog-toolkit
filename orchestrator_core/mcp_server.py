@@ -7,6 +7,20 @@ from pathlib import Path
 
 from .engine import OrchestratorEngine
 
+INSPECT_ARTIFACT_TOOL = {
+    "name": "inspect-artifact",
+    "description": "Read the local backlog artifacts and report the first unfinished native refinement skill, completion, or actionable failure. Never writes or advances a separate workflow state.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "source": {"type": "string", "description": "Idea text or local Markdown artifact path"},
+            "source_kind": {"type": "string", "enum": ["auto", "idea", "path"], "default": "auto"},
+            "destination": {"type": "string", "description": "Destination (defaults to configured provider)"},
+        },
+        "required": ["source"],
+    },
+}
+
 
 def default_skills_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "skills"
@@ -53,16 +67,28 @@ def process_message(line: str, engine: OrchestratorEngine) -> str:
                 "serverInfo": {"name": "agile-backlog-toolkit-orchestrator", "version": "0.1.0"},
             }
         elif method == "tools/list":
-            response["result"] = {"tools": engine.list_tools()}
+            response["result"] = {"tools": [*engine.list_tools(), INSPECT_ARTIFACT_TOOL]}
         elif method == "tools/call":
             params = msg.get("params", {})
             name = params.get("name")
             args = params.get("arguments") or {}
-            result = engine.run_tool_call(name, args)
-            response["result"] = {
-                "content": result.to_mcp_content(),
-                **({} if result.ok else {"isError": True}),
-            }
+            if name == INSPECT_ARTIFACT_TOOL["name"]:
+                from .refinement import inspect_artifact
+
+                result = inspect_artifact(
+                    engine.project_root, args["source"],
+                    source_kind=args.get("source_kind", "auto"),
+                    destination=args.get("destination"),
+                )
+                response["result"] = {
+                    "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=2)}],
+                }
+            else:
+                result = engine.run_tool_call(name, args)
+                response["result"] = {
+                    "content": result.to_mcp_content(),
+                    **({} if result.ok else {"isError": True}),
+                }
         elif method == "notifications/initialized":
             return ""
         else:

@@ -114,6 +114,12 @@ Run the enricher **Checklist de Auto-Revisão** before presenting.
 
 Compare shape against `../../common/templates/canonical-<type>.md` (read-only contract; do not
 edit). Use `./references/examples/example-<type>.md` only for illustrative content patterns.
+For a delivery Task delegated by `refine-backlog`, use the approved plan and Story acceptance
+criteria as context. Include each criterion that this Task addresses verbatim in the **current
+Acceptance Criteria** section as a parent trace, together with the Task's specific observable
+completion checks. Reuse the criterion text itself as a checkbox when it fits the atomic Task;
+otherwise provide the verbatim reference beside the narrower check. Do not broaden the work or
+copy the entire Story into every Task. Staging, Review and Breakdown remain operational Tasks.
 
 Present the enriched markdown in chat. Suggest a title outside the markdown block when the enricher
 requires it (work-item enricher).
@@ -123,6 +129,10 @@ requires it (work-item enricher).
 ## PHASE 5 — GATE & DESTINATION
 
 **── GATE —** WAIT for explicit approval before any write. Silence is not approval.
+When invoked by native `refine-backlog`, a recorded user decision explicitly authorizing
+in-place refinement of the exact accepted scope and destination covers this mechanical
+transformation. Do not ask the same question again. If the proposed contents change that
+scope or destination, present the change for approval. Independent invocations retain this gate.
 
 Then ask **where to persist** (if not already chosen):
 
@@ -139,7 +149,12 @@ save.
 ## PHASE 6 — PERSIST
 
 Translate the common contract through the selected provider per `../../common/providers.md`.
-Artifacts use only `provider`, string `provider_id`, and string `parent_id`.
+Use the item's existing `provider`, string `provider_id`, and string `parent_id` identity.
+For an existing local work item, edit the exact same Markdown file. Preserve the identity,
+source_ref, source_digest, child_refs, parent_id, task_role, plan_ref, estimate and other existing frontmatter.
+If it already has an Original Description section, preserve that original section verbatim
+rather than nesting a new copy of the previous enriched body. Preserve explicit Breakdown
+completion evidence and its assignment in the current document (not only historical text).
 
 ---
 

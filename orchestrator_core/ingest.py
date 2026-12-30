@@ -27,6 +27,7 @@ class ArtifactRecord:
     raw: str = ""
     effort_hours: float | None = None
     """Estimated duration. None means unestimated -- which is honest, not a failure."""
+    source_path: Path | None = None
 
 
 def coerce_float(value: Any) -> float | None:
@@ -43,6 +44,11 @@ def coerce_float(value: Any) -> float | None:
     return None
 
 
+def _unquote(value: str) -> str:
+    text = value.strip()
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"') else text
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     match = FRONTMATTER_RE.match(text)
     if not match:
@@ -56,9 +62,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         key, _, value = line.partition(":")
         key = key.strip()
         value = value.strip()
-        if value.startswith("[") and value.endswith("]"):
+        if value.lower() in ("null", "~"):
+            frontmatter[key] = None
+        elif value.startswith("[") and value.endswith("]"):
             inner = value[1:-1].strip()
-            frontmatter[key] = [v.strip() for v in inner.split(",") if v.strip()] if inner else []
+            frontmatter[key] = [_unquote(v) for v in inner.split(",") if v.strip()] if inner else []
         elif value.isdigit():
             frontmatter[key] = int(value)
         else:
@@ -99,7 +107,7 @@ def normalize_work_item_type(value: str | None) -> str | None:
 def _text_or_none(value: Any) -> str | None:
     if isinstance(value, str):
         text = value.strip()
-        return text or None
+        return None if text.lower() in ("null", "~") else text or None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value)
     return None
@@ -161,6 +169,7 @@ def ingest_file(path: Path) -> ArtifactRecord:
         frontmatter=frontmatter,
         raw=raw,
         effort_hours=coerce_float(frontmatter.get("effort_hours")),
+        source_path=path.resolve(),
     )
 
 

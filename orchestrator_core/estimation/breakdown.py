@@ -73,9 +73,15 @@ class TaskInput:
     Staging and Review are lighter, and Breakdown is a marker that carries none. A caller
     that knows better -- having read the implementation plan -- should pass its own number.
     """
+    task_role: str | None = None
+    """Native work-item role, when known; title inference supports older inputs only."""
 
     @property
     def role(self) -> str:
+        if self.task_role == "delivery":
+            return ROLE_IMPLEMENTATION
+        if self.task_role in DEFAULT_ROLE_WEIGHTS:
+            return self.task_role
         return task_role(self.title)
 
     @property

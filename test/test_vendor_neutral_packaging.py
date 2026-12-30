@@ -19,6 +19,7 @@ CANONICAL = (
     "canonical-user-story.md",
     "canonical-user-story.en.md",
     "canonical-task.md",
+    "canonical-task.en.md",
     "output-formats.md",
 )
 

@@ -288,6 +288,7 @@ def handle_estimate_breakdown(
             title=_as_text(entry.get("title")),
             current_hours=_as_float(entry.get("current_hours")),
             weight=_as_float(entry.get("weight")),
+            task_role=_as_text(entry.get("task_role")) or None,
         )
         for entry in raw_tasks
         if isinstance(entry, dict)
@@ -307,6 +308,10 @@ def handle_estimate_breakdown(
 
     project_root = state_dir.parent
     project_config = load_project_config(project_root)
+    selected_provider = _as_text(arguments.get("provider")) or project_config.provider_mode
+    azure_selected = selected_provider in {"azure", "azure-devops", "both"}
+    if selected_provider not in {"local", "filesystem", "linear", "azure", "azure-devops", "both"}:
+        return {"ok": False, "error": f"unknown provider: {selected_provider}", "instructions": instructions}
     process = _as_text(arguments.get("process")) or project_config.azure.process
 
     # Capacity is optional: without it the estimate still stands, it is simply unchecked.
@@ -315,7 +320,7 @@ def handle_estimate_breakdown(
     capacity_errors: list[str] = []
     provider_warnings: list[str] = []
     iteration_ref = _as_text(arguments.get("iteration_ref")) or None
-    if payloads:
+    if payloads and azure_selected:
         provider = AzureDevOpsProvider(payloads=payloads, process=process)
         iteration_result = provider.fetch_iteration(iteration_ref or "current")
         provider_warnings.extend(iteration_result.warnings)
@@ -361,8 +366,9 @@ def handle_estimate_breakdown(
         for task in estimate.tasks:
             if not task.changed:
                 continue
-            ops = {azure_fields.field_ref(azure_fields.REMAINING_WORK): task.hours}
-            if azure_fields.supports_original_estimate(process) and task.is_new and task.hours > 0:
+            ops = ({azure_fields.field_ref(azure_fields.REMAINING_WORK): task.hours}
+                   if azure_selected else {"effort_hours": task.hours})
+            if azure_selected and azure_fields.supports_original_estimate(process) and task.is_new and task.hours > 0:
                 ops[azure_fields.field_ref(azure_fields.ORIGINAL_ESTIMATE)] = task.hours
             write_ops.append({"item_id": task.task_id, "fields": ops})
 
@@ -370,6 +376,7 @@ def handle_estimate_breakdown(
         "ok": True,
         "estimated": True,
         "story_id": story_id,
+        "provider": selected_provider,
         "report": estimate.describe(),
         "blocked": estimate.blocked,
         "overflow_hours": estimate.overflow_hours,

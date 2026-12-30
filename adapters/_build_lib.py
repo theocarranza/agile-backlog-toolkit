@@ -37,6 +37,7 @@ AUTHORING_SCRIPTS = frozenset({"validate.sh", "build_all.sh", "validate-skills.s
 OVERLAY_SKILL = "validate-artifact"
 REQUIRED_SKILLS = (
     "amend-workitems",
+    "refine-backlog",
     "auto-fix-artifact",
     "decompose-backlog",
     "enrich-work-item",

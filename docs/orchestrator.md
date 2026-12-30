@@ -8,7 +8,7 @@ rule-based checks — no LLM self-judgment on pass/fail.
 
 ```
 bin/agile-backlog-toolkit CLI ──┐
-MCP (plugin: orchestrator / installer: agile-backlog-toolkit-orchestrator) ──┤
+MCP (agile-backlog-toolkit-orchestrator) ──┤
                                     ▼
                           OrchestratorEngine
                                     │
@@ -29,24 +29,17 @@ MCP (plugin: orchestrator / installer: agile-backlog-toolkit-orchestrator) ─�
 
 ## Bootstrap
 
-**Recommended:** run the marketplace installer from the repo root (wires CLI, MCP, mailbox, and all detected agent hosts):
-
-```bash
-./install.sh
-```
-
-Registers **Claude Code**, **Cursor**, **Codex**, and **Antigravity** when their config directories are present. Use `--target cursor,codex` to limit hosts.
-
-Or scaffold only the mailbox in an already-wired project:
-
-```bash
-./bin/agile-backlog-toolkit init
-```
+Run the single full-stack installer described in the [README](../README.md).
+Both interactive and unattended installation use the same implementation. The
+installer registers the selected hosts, CLI, one orchestrator server, project
+mailbox and configuration, and the selected provider integration; local mode
+does not depend on Azure or Linear. Restart the host or open a new session.
 
 ## CLI commands
 
 | Command | Purpose |
 | --- | --- |
+| `inspect-artifact --source <idea-or-path>` | Read artifacts and return the first unfinished refinement action or validated artifact references |
 | `validate --file <path> [--persist]` | Run rule-based critic; print report; optional artifacts path persist |
 | `evaluate --skill <name> --file <path>` | Quality gate; writes `<skill>.error.log` on failure |
 | `compile --skill <name> --file <path> [--mode novo\|correcao]` | Write compiled prompt to mailbox |
@@ -60,55 +53,31 @@ Environment:
   of them configured.
 - `ORCHESTRATOR_INTERACTIVE=1` — prompt for `IMPLEMENTATION APPROVED` on circuit breaker
 
-## MCP setup
+## Native refinement driver
 
-There are two channels. **Pick one** — running both wires the same orchestrator twice, under two
-different tool namespaces.
+`refine-backlog` coordinates the existing agent-executed skills. It calls the
+read-only inspector through MCP or its CLI equivalent before and after native
+actions. The inspector examines the artifact and actual related documents; it
+returns `status: next` with a named skill and inputs, `blocked` with a repair
+instruction, or `complete` with the validated work-item and plan references.
+The inspector never writes or stores a workflow pointer. A complete tool call
+is not necessarily a complete backlog.
 
-### Claude Code: the plugin brings its own server
+The root's source reference, ordinary parent relationships, and the selected
+child and plan Task references in the living Markdown documents permit
+re-entry without generating duplicates. A draft that passes its raw format
+checks is still a draft. Enrichment and final validation are performed under
+the native skills' existing contracts. The host must also review semantic
+coverage and user-approved scope before returning the final backlog.
 
-Nothing to configure. `.mcp.json` ships with the plugin and resolves its own path:
+## MCP registration
 
-```json
-{
-  "mcpServers": {
-    "orchestrator": {
-      "command": "python3",
-      "args": ["-m", "orchestrator_core", "mcp"],
-      "env": {
-        "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}"
-      }
-    }
-  }
-}
-```
-
-`claude plugin install agile-backlog-toolkit@agile-backlog-toolkit-marketplace` is the whole setup. Tools arrive
-as `mcp__plugin_agile-backlog-toolkit_orchestrator__<tool>`; hook matchers and permission rules must use
-that scoped form, and `mcp_tool` hooks take `plugin:agile-backlog-toolkit:orchestrator` as `server`.
-
-### Cursor, Codex, or a manual install: wire it per project
-
-The installer writes the entry for you (`./install.sh`). To do it by hand, add to the project's
-`.mcp.json` — a local file, not committed if globally ignored:
-
-```json
-{
-  "mcpServers": {
-    "agile-backlog-toolkit-orchestrator": {
-      "command": "python3",
-      "args": ["-m", "orchestrator_core", "mcp"],
-      "env": {
-        "PYTHONPATH": "/absolute/path/to/agile-backlog-toolkit",
-        "CODEX_PROJECT_ROOT": "/absolute/path/to/your/project"
-      }
-    }
-  }
-}
-```
-
-`PYTHONPATH` points at the directory containing `orchestrator_core/`. Tools arrive unscoped, as
-`mcp__agile-backlog-toolkit-orchestrator__<tool>`.
+The installer writes the host-specific registration for
+`agile-backlog-toolkit-orchestrator`; installs and upgrades reconcile existing
+Agile registrations to avoid a second server. Install only via the root entry
+point. The inspector and rule-based validators are native deterministic tools;
+other skill tools may return instructions for the host agent to execute.
+There is no secondary user-facing registration or MCP setup step.
 
 ## Wired skills
 
