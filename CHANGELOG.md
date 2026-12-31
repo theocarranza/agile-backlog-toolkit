@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
+### Added
+
+- Native MCP Apps review for compatible Codex clients: an interactive hierarchy, draft previews, refined work items, per-Story Task selection and a nested completion view, backed by the same native refinement controller.
+- Responsive scrollable document panels, accessible indeterminate loading feedback and revision-bound app-only decisions. Requests for changes route to the native skill; stale or duplicate decisions cannot cause duplicate writes.
+
+### Changed
+
+- Propose and review the complete proportionate hierarchy before accepting drafts. Review all refined parent and child work items together before Story breakdown. Preserve native Markdown identity and explicit draft/refined maturity.
+- Keep unresolved product and engineering decisions as actionable deferred notes; Agile translates the supplied scope into work items rather than interviewing the user to resolve unrelated design questions.
+- Keep unanswered human reviews pending while the MCP connection lives; distinguish interruption from explicit decline. Retain compatible native form presentation when MCP Apps is unavailable.
+
+### Fixed
+
+- Validate exact parent links and acceptance coverage for proposed drafts without writing them first.
+- Contain long review content inside scrollable panels so it cannot overlap decision controls; stack panels on narrow cards.
+
+### Qualification
+
+- Real Codex Desktop DAY-002 run completed the interactive review journey: 12 validated work items (one Feature, two Stories, nine Tasks) and two plans; all four original open decisions retained. Independent readback verified the exact hierarchy and unchanged original fixture.
+- 527 regression tests passed, one live Azure test skipped; browser geometry and loading-state regression passed; all three host packages built. The loading indicator was browser-tested after the human trial. Non-Codex controlled workers and remote tracker writes remain outside live qualification.
+
 ## [0.15.1] - 2026-12-30
 
 ### Fixed

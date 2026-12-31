@@ -16,7 +16,7 @@ from .artifact_validator import (
     SECTION_LABELS_BY_LANGUAGE, detect_body_format, resolve_language,
     resolve_local_parent, validate_artifact,
 )
-from .output_formats import EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE, enriched_content
+from .output_formats import EPIC_SECTIONS_BY_LANGUAGE, FEATURE_SECTIONS_BY_LANGUAGE, GENERATE_SECTIONS_BY_LANGUAGE, enriched_content
 from .ingest import ArtifactRecord, ingest_file, parse_frontmatter
 from .project_config import load_project_config
 
@@ -39,8 +39,18 @@ def complete_task_roles(roles: tuple[str, ...], excluded: frozenset[str] = froze
             and (frozenset(DEFAULT_TASK_ROLES) - excluded).issubset(roles)
             and not excluded.intersection(roles)
             and all(roles.count(role) <= 1 for role in DEFAULT_TASK_ROLES))
-PLACEHOLDER = re.compile(r"(?i)(?:@TODO\b|\bTBD\b|\bto be defined\b|\ba definir\b|\{\{[^}]+\}\})")
 ITEM_REFERENCE = re.compile(r"^(?:#?\d+|[A-Za-z][A-Za-z0-9_-]*-\d+)$")
+TEMPLATE_PLACEHOLDER = re.compile(r"\{\{[^}]+\}\}")
+META_PLACEHOLDER = re.compile(r"(?i)\b(?:TBD|to be defined|a definir)\b")
+EMPTY_TODO = re.compile(r"(?i)^\s*(?:[-*]\s*)?(?:\[[ x]\]\s*)?@TODO\s*[:.]?\s*$")
+
+
+def has_unfilled_content(body: str) -> bool:
+    """An annotated open decision is valid backlog content, not a template gap."""
+    return bool(TEMPLATE_PLACEHOLDER.search(body) or any(
+        EMPTY_TODO.fullmatch(line) or ("@TODO" not in line.upper() and META_PLACEHOLDER.search(line))
+        for line in body.splitlines()
+    ))
 
 
 @dataclass(frozen=True)
@@ -130,7 +140,13 @@ class Backlog:
         return self.resolve(reference)
 
     def children(self, parent: Ticket) -> tuple[Ticket, ...]:
-        return tuple(ticket for ticket in self.tickets if self.matches(ticket.record.parent_id, parent))
+        related = tuple(ticket for ticket in self.tickets if self.matches(ticket.record.parent_id, parent))
+        declared = _refs(parent.record.frontmatter.get("child_refs"))
+        if parent.record.type == "User Story":
+            plans = self.story_plans(parent)
+            declared = _refs(plans[0].metadata.get("task_refs")) if len(plans) == 1 else declared
+        ordered = {_canonical_path(self.project, reference): index for index, reference in enumerate(declared)}
+        return tuple(sorted(related, key=lambda child: (ordered.get(child.path, len(ordered)), str(child.path))))
 
     def story_plans(self, story: Ticket) -> tuple[Plan, ...]:
         return tuple(plan for plan in self.plans if self.matches(_normalized(plan.metadata.get("story")), story))
@@ -156,17 +172,14 @@ def _current_body(node: Ticket) -> str:
                     node.record.body, maxsplit=1)[0]
 
 
-def _unresolved(node: Ticket) -> bool:
-    return bool(PLACEHOLDER.search(_current_body(node)))
-
-
 def _text(value: str) -> str:
     return " ".join(value.replace("**", "").split()).casefold()
 
 
 def _acceptance_section(ticket: Ticket) -> str:
     language = resolve_language(ticket.record.frontmatter)
-    return enriched_content(ticket.record.body, SECTION_LABELS_BY_LANGUAGE[language]["acceptance_criteria"])
+    label = GENERATE_SECTIONS_BY_LANGUAGE[language][1] if detect_body_format(ticket.record) == "raw_generate" else SECTION_LABELS_BY_LANGUAGE[language]["acceptance_criteria"]
+    return enriched_content(ticket.record.body, label)
 
 
 def _criteria(story: Ticket) -> tuple[str, ...]:
@@ -181,8 +194,10 @@ def _parent_requirements(parent: Ticket) -> tuple[str, ...]:
     # The native Feature Success Criteria and Epic objectives/metrics are the
     # explicit measurable parent requirements. Original Description is excluded.
     language = resolve_language(parent.record.frontmatter)
-    labels = (FEATURE_SECTIONS_BY_LANGUAGE[language][2],) if parent.record.type == "Feature" else (
-        EPIC_SECTIONS_BY_LANGUAGE[language][2], EPIC_SECTIONS_BY_LANGUAGE[language][3],
+    labels = (GENERATE_SECTIONS_BY_LANGUAGE[language][1],) if detect_body_format(parent.record) == "raw_generate" else (
+        (FEATURE_SECTIONS_BY_LANGUAGE[language][2],) if parent.record.type == "Feature" else (
+            EPIC_SECTIONS_BY_LANGUAGE[language][2], EPIC_SECTIONS_BY_LANGUAGE[language][3],
+        )
     )
     sections = "\n".join(enriched_content(parent.record.body, label) for label in labels)
     return tuple(re.findall(r"(?m)^\s*(?:[-*]|\d+\.)\s+(?:\[[ xX]\]\s+)?(.+)$", sections))
@@ -213,15 +228,16 @@ def _validate_ancestry(backlog: Backlog, node: Ticket, seen: frozenset[Path] = f
 def _enrich_or_validate(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
     wanted = ENRICHED_FORMATS[node.record.type]
     actual = detect_body_format(node.record)
-    if actual != wanted:
-        return _next("enrich-work-item", f"{node.record.type} is not in its enriched format",
+    if actual != wanted or node.record.frontmatter.get("refinement_maturity") == "draft":
+        return _next("enrich-work-item", f"{node.record.type} requires native refinement",
                      source=backlog.ref(node.path), work_item_type=node.record.type.lower().replace(" ", "-"),
                      parent=node.record.parent_id, preserve_path=True)
     failures = tuple(check for check in _validation(backlog, node) if check["result"] == "FAIL")
-    if failures or _unresolved(node):
-        return _next("auto-fix-artifact", "The enriched artifact has unfinished or invalid content",
+    unfilled = has_unfilled_content(_current_body(node))
+    if failures or unfilled:
+        return _next("auto-fix-artifact", "The enriched artifact has unfilled template content or native validation failures",
                      file_path=backlog.ref(node.path), findings=list(failures), preserve_path=True,
-                     unresolved_placeholder=_unresolved(node))
+                     unresolved_placeholder=unfilled)
     return None
 
 
@@ -272,7 +288,7 @@ def _inspect_story(backlog: Backlog, story: Ticket, children: tuple[Ticket, ...]
             return _blocked("Story has Tasks but no linked implementation plan",
                             "Locate or recover the exact plan linked by the Tasks before continuing.", **base)
         return _next("generate-breakdown-work-items", "Story has no implementation plan or Tasks", **base)
-    if not plan.body.strip() or PLACEHOLDER.search(plan.body):
+    if not plan.body.strip() or has_unfilled_content(plan.body):
         return _next("generate-breakdown-work-items", "Reconcile the existing incomplete plan, not a replacement", **base)
     missing_criteria = _missing_criteria(story, plan.body)
     if missing_criteria:
@@ -335,6 +351,7 @@ def _inspect_story(backlog: Backlog, story: Ticket, children: tuple[Ticket, ...]
 
 
 def _inspect_tree(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
+    """Validate and decompose the hierarchy before enriching or planning its items."""
     issue = _validate_ancestry(backlog, node)
     if issue:
         return issue
@@ -343,11 +360,6 @@ def _inspect_tree(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
     if any(child.record.type != expected for child in children):
         return _blocked("Unexpected child type in the backlog hierarchy", "Repair the exact parent relationship.",
                         artifact=backlog.ref(node.path))
-    issue = _enrich_or_validate(backlog, node)
-    if issue:
-        return issue
-    if node.record.type == "User Story":
-        return _inspect_story(backlog, node, children)
     if node.record.type in {"Epic", "Feature"}:
         issue = _declared_children(backlog, node, children)
         if issue:
@@ -359,11 +371,28 @@ def _inspect_tree(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
             issue = _inspect_tree(backlog, child)
             if issue:
                 return issue
+    # Tasks are inspected by the Story breakdown phase; never refine delivery
+    # Tasks or construct plans before the full non-Task hierarchy is prepared.
+    if node.record.type == "Task":
+        return _enrich_or_validate(backlog, node)
     return None
+
+
+def _refinement_candidates(backlog: Backlog, items: tuple[Ticket, ...]) -> tuple[dict[str, Any], ...]:
+    return tuple(issue for node in items if node.record.type != "Task"
+                 if (issue := _enrich_or_validate(backlog, node)))
 
 
 def _descendants(backlog: Backlog, node: Ticket) -> tuple[Ticket, ...]:
     return (node,) + tuple(desc for child in backlog.children(node) for desc in _descendants(backlog, child))
+
+
+def _work_item_tree(backlog: Backlog, item: Ticket) -> dict[str, Any]:
+    """Linked results preserve the exact native hierarchy; paths remain compatible."""
+    return {"path": backlog.ref(item.path), "title": item.record.title,
+            "type": item.record.type, "role": item.record.frontmatter.get("task_role"),
+            "plans": [backlog.ref(plan.path) for plan in backlog.story_plans(item)] if item.record.type == "User Story" else [],
+            "children": [_work_item_tree(backlog, child) for child in backlog.children(item)]}
 
 
 def _inspect(backlog: Backlog, source: str, kind: str) -> dict[str, Any]:
@@ -419,9 +448,19 @@ def _inspect(backlog: Backlog, source: str, kind: str) -> dict[str, Any]:
             if issue:
                 return {"root": backlog.ref(root.path), **issue}
             items = _descendants(backlog, root)
+            candidates = _refinement_candidates(backlog, items)
+            if candidates:
+                first = candidates[0]
+                return {"root": backlog.ref(root.path), **first,
+                        "inputs": {**first["inputs"], "review_candidates": candidates}}
+            for story in (item for item in items if item.record.type == "User Story"):
+                issue = _inspect_story(backlog, story, backlog.children(story))
+                if issue:
+                    return {"root": backlog.ref(root.path), **issue}
             plans = tuple(plan for item in items if item.record.type == "User Story" for plan in backlog.story_plans(item))
             return {"status": "complete", "root": backlog.ref(root.path),
                     "work_items": [backlog.ref(item.path) for item in items],
+                    "work_item_tree": _work_item_tree(backlog, root),
                     "plans": [backlog.ref(plan.path) for plan in plans],
                     "validated": [backlog.ref(item.path) for item in items]}
         source_ref = backlog.ref(path)

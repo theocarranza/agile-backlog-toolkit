@@ -246,7 +246,9 @@ def drive(fixture, source, *, kind="path"):
         elif skill == "enrich-work-item":
             ref = inputs["source"]
             if ref == FEATURE:
-                fixture.feature()
+                from orchestrator_core.ingest import ingest_file
+                old=ingest_file(fixture.root / FEATURE)
+                fixture.feature(parent=old.parent_id,children=old.frontmatter.get("child_refs"))
             elif ref == STORY:
                 from orchestrator_core.ingest import ingest_file
                 old = ingest_file(fixture.root / ref)
@@ -257,12 +259,15 @@ def drive(fixture, source, *, kind="path"):
                 fixture.task(ref, enriched=True)
         elif skill == "decompose-backlog":
             if inputs["parent"] == EPIC:
-                fixture.epic(children=[FEATURE])
+                from orchestrator_core.ingest import replace_frontmatter_fields
+                root=fixture.root / EPIC
+                root.write_text(replace_frontmatter_fields(root.read_text(),{"child_refs":[FEATURE]}))
                 fixture.feature(parent=EPIC)
             else:
                 from orchestrator_core.ingest import ingest_file
-                parent = ingest_file(fixture.root / FEATURE)
-                fixture.feature(children=[STORY], parent=parent.parent_id)
+                from orchestrator_core.ingest import replace_frontmatter_fields
+                root=fixture.root / FEATURE
+                root.write_text(replace_frontmatter_fields(root.read_text(),{"child_refs":[STORY]}))
                 fixture.story(parent=FEATURE)
         elif skill == "generate-breakdown-work-items":
             fixture.plan()
@@ -298,7 +303,7 @@ class TestRefinementEntryPoints(unittest.TestCase):
 
     def test_raw_feature_to_complete(self):
         actions = self.scenario(lambda f: f.feature(raw=True), FEATURE)
-        self.assertEqual(actions[:3], ["enrich-work-item", "decompose-backlog", "generate-breakdown-work-items"])
+        self.assertEqual(actions[:3], ["decompose-backlog", "enrich-work-item", "generate-breakdown-work-items"])
 
     def test_refined_feature_to_complete(self):
         actions = self.scenario(lambda f: f.feature(), FEATURE)
@@ -390,6 +395,22 @@ class TestRefinementEntryPoints(unittest.TestCase):
             result = f.inspect()
             self.assertEqual(result["skill"], "auto-fix-artifact")
             self.assertEqual(result["inputs"]["file_path"], TASKS[0])
+
+    def test_open_decisions_do_not_trigger_auto_fix_or_plan_reconciliation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fixture(Path(tmp))
+            f.story()
+            f.plan()
+            for ref in TASKS:
+                f.task(ref, enriched=True)
+            for ref in (STORY, PLAN, TASKS[0]):
+                path = f.root / ref
+                text = path.read_text()
+                note = "@TODO (implementation planning): choose the display format."
+                # The note must be active content, not historical Original Description.
+                text = text.replace("## 📄 Original Description", note + "\n\n## 📄 Original Description") if "## 📄 Original Description" in text else text + "\n" + note
+                path.write_text(text)
+            self.assertEqual(f.inspect()["status"], "complete", f.inspect())
 
     def test_unlisted_task_is_not_complete(self):
         with tempfile.TemporaryDirectory() as tmp:

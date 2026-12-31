@@ -9,7 +9,7 @@ from orchestrator_core.native_refinement import NativeRefinement
 from orchestrator_core.native_worker import decode_result, WorkerFailure
 from orchestrator_core.engine import OrchestratorEngine
 from orchestrator_core.mcp_server import process_message
-from orchestrator_core.ingest import ingest_file, parse_frontmatter
+from orchestrator_core.ingest import ingest_file, parse_frontmatter, replace_frontmatter_fields
 from test_refinement_driver import (
     Fixture, IDEA, STORY, FEATURE, EPIC, PLAN, TASKS, ROLES, TICKETS
 )
@@ -52,6 +52,16 @@ class ScriptWorker:
                 elif source==FEATURE:
                     old=ingest_file(live.root/FEATURE)
                     draft.feature(parent=old.parent_id,children=old.frontmatter.get("child_refs"))
+                    p=draft.root/FEATURE
+                    p.write_text(replace_frontmatter_fields(p.read_text(),{k:v for k,v in old.frontmatter.items() if k in ("source_ref","source_digest","refinement_maturity")}))
+                    from orchestrator_core.refinement import Ticket, _parent_requirements
+                    criteria = _parent_requirements(Ticket(live.root/FEATURE,old))
+                    if criteria:
+                        body = p.read_text().replace("- [ ] Both totals stay accurate.", "\n".join("- [ ] "+criterion for criterion in criteria))
+                        p.write_text(body)
+                elif source==EPIC:
+                    old=ingest_file(live.root/EPIC)
+                    draft.epic(children=old.frontmatter.get("child_refs"))
                 elif source in TASKS:
                     draft.task(source,enriched=True)
                     original=ingest_file(live.root/source)
@@ -61,11 +71,12 @@ class ScriptWorker:
                     raise AssertionError(inputs)
                 return result(output(draft,[source]))
             if skill=="decompose-backlog":
-                if inputs["parent"]==EPIC:
-                    draft.epic(children=[FEATURE]);draft.feature(parent=EPIC)
+                parent=inputs["parent"]
+                before=inputs.get("parent_proposal") or (live.root/parent).read_text()
+                if parent==EPIC:
+                    draft.write(parent,replace_frontmatter_fields(before,{"child_refs":[FEATURE]}));draft.feature(parent=EPIC)
                     return result(output(draft,[EPIC,FEATURE]))
-                old=ingest_file(live.root/FEATURE)
-                draft.feature(children=[STORY],parent=old.parent_id)
+                draft.write(parent,replace_frontmatter_fields(before,{"child_refs":[STORY]}))
                 draft.story(parent=FEATURE)
                 return result(output(draft,[FEATURE,STORY]))
             if skill=="generate-breakdown-work-items":
@@ -112,9 +123,53 @@ class TestNativeRefinement(unittest.TestCase):
 
     def test_idea_with_one_root_and_task_decision(self):
         events,decisions=self.scenario(lambda f:None,IDEA,"idea")
-        self.assertEqual(len(decisions),2)
+        self.assertEqual(len(decisions),4)
         self.assertEqual(events[:4],[("generate-work-item","propose"),("enrich-work-item","propose"),
                                        ("generate-breakdown-work-items","plan"),("generate-breakdown-work-items","propose")])
+
+    def test_worker_clarification_is_retried_without_user_interview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Fixture(Path(tmp))
+            class ClarifyingWorker(ScriptWorker):
+                def propose(self, skill, inputs, phase, feedback=None):
+                    if skill == "generate-work-item" and not feedback:
+                        return {"status":"clarification", "summary":"Open design", "writes":[],
+                                "question":"What format should the totals use?", "options":["A","B"],
+                                "scope_changed":False}
+                    if skill == "generate-work-item":
+                        assert "Preserve the unresolved decision" in feedback["repair"]
+                        proposal = super().propose(skill,inputs,phase,feedback)
+                        for item in proposal["writes"]:
+                            if item["path"].endswith("-spec.md"):
+                                item["content"] += "\n@TODO (product/design): What format should the totals use?\n"
+                        return proposal
+                    return super().propose(skill,inputs,phase,feedback)
+            questions = []
+            def ask(message,schema):
+                fields = schema["properties"]
+                questions.append(tuple(fields))
+                self.assertNotIn("answer",fields)
+                return {"selection":["all"]} if "selection" in fields else {"decision":"approve"}
+            controller = NativeRefinement(fixture.root,ClarifyingWorker(fixture),ask)
+            outcome=controller.run(IDEA,source_kind="idea")
+            self.assertEqual(outcome["status"],"complete",outcome)
+            self.assertEqual([fields[0] for fields in questions],["decision","decision","decision","selection"])
+            self.assertIn("@TODO (product/design)",(fixture.root/"AI_Codex/Specs/task-counts-spec.md").read_text())
+
+    def test_repeated_clarification_fails_without_asking_or_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp))
+            class ClarifyingWorker:
+                def propose(self,*args,**kwargs):
+                    return {"status":"clarification","summary":"Open design","writes":[],
+                            "question":"Which display format?","options":[],"scope_changed":False}
+            before=fixture.snapshot()
+            def unexpected(*args):
+                self.fail("User must not receive a product interview")
+            outcome=NativeRefinement(fixture.root,ClarifyingWorker(),unexpected).run(IDEA,source_kind="idea")
+            self.assertEqual(outcome["status"],"blocked")
+            self.assertIn("Which display format?",outcome["reason"])
+            self.assertEqual(before,fixture.snapshot())
 
     def test_raw_story_and_enriched_story(self):
         raw,_=self.scenario(lambda f:f.story(raw=True))
@@ -125,7 +180,7 @@ class TestNativeRefinement(unittest.TestCase):
     def test_raw_and_enriched_feature(self):
         raw,_=self.scenario(lambda f:f.feature(raw=True),FEATURE)
         refined,_=self.scenario(lambda f:f.feature(),FEATURE)
-        self.assertEqual(raw[0][0],"enrich-work-item")
+        self.assertEqual(raw[0][0],"decompose-backlog")
         self.assertEqual(refined[0][0],"decompose-backlog")
 
     def test_epic(self):
@@ -210,8 +265,8 @@ class TestNativeRefinement(unittest.TestCase):
             controller=NativeRefinement(fixture.root,worker,lambda m,s: approvals.append(m) or {"decision":"approve"})
             controller.artifacts=fixture.root/"AI_Codex"
             controller._ordinary("decompose-backlog",{"parent":EPIC,"expected_child_type":"Feature","existing_children":[]})
-            self.assertEqual(len(worker.events),2)
-            self.assertEqual(len(approvals),1)
+            self.assertEqual(len(worker.events),4)
+            self.assertEqual(len(approvals),2)
             self.assertTrue((fixture.root/FEATURE).exists())
 
     def test_coverage_only_child_repair_preserves_parent_bytes(self):

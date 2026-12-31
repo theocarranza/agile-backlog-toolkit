@@ -5,7 +5,7 @@ description: >
 license: MIT
 ---
 
-**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow.
+**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow. When the worker input contains `parent_proposal`, ingest those exact supplied Markdown bytes for the nominated parent path in place of reading a file. This is an unpersisted proposal; preserve the parent identity and body, and return the complete child draft set with the parent references updated. Do not write anything or ask for a missing file.
 
 # Decompose Backlog
 
@@ -94,9 +94,7 @@ story-point justification with the per-driver MAX. The enriched body IS the exac
 narrative paragraphs inside sections (not emoji headings; not story-point driver tables).
 Glossary-verify via `../generate-plain-language-documentation/references/assets/tech-glossary-en-pt-br.json`
 when locale is pt-BR.
-**── FINAL REVIEW —** show the final body. For local delivery, if the composite refinement
-approval covered the same split and in-place refinement/persistence, do not ask again solely to
-save those same artifacts. Ask only if there is a new material decision. Obtain approval of the
+**── FINAL REVIEW —** show the final body. For local delivery, when the composite workflow supplies a separate refined-artifact review, show the exact refined content before saving. Do not ask again solely to save content that has already been reviewed. Obtain approval of the
 exact remote publication before any remote provider write.
 
 ### 5. CREATE

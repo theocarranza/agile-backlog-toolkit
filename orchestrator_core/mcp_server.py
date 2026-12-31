@@ -8,6 +8,7 @@ import uuid
 
 from .engine import OrchestratorEngine
 from .native_worker import NATIVE_ORCHESTRATOR_SERVER
+from . import review_app
 
 INSPECT_ARTIFACT_TOOL = {
     "name": "inspect-artifact",
@@ -54,7 +55,7 @@ def resolve_state_dir(project_root: Path) -> Path:
     return plugin_dir(project_root)
 
 
-def process_message(line: str, engine: OrchestratorEngine, refine=None) -> str:
+def process_message(line: str, engine: OrchestratorEngine, refine=None, app=None) -> str:
     try:
         msg = json.loads(line)
     except json.JSONDecodeError:
@@ -70,12 +71,20 @@ def process_message(line: str, engine: OrchestratorEngine, refine=None) -> str:
                 "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05")
                 if msg.get("params", {}).get("protocolVersion") in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
                 else "2025-11-25",
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, **({"resources": {}, "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": [review_app.MIME]}}} if app else {})},
                 "serverInfo": {"name": NATIVE_ORCHESTRATOR_SERVER, "version": "0.1.0"},
             }
         elif method == "tools/list":
             response["result"] = {"tools": [] if os.environ.get("AGILE_WORKER_MODE") == "1"
-                                  else [*engine.list_tools(), INSPECT_ARTIFACT_TOOL]}
+                                  else review_app.tools_with_ui([*engine.list_tools(), INSPECT_ARTIFACT_TOOL]) if app else [*engine.list_tools(), INSPECT_ARTIFACT_TOOL]}
+        elif method == "resources/list" and app:
+            response["result"] = {"resources": [review_app.RESOURCE]}
+        elif method == "resources/templates/list" and app:
+            response["result"] = {"resourceTemplates": []}
+        elif method == "resources/read" and app:
+            if msg.get("params", {}).get("uri") != review_app.URI:
+                raise ValueError("Unknown review resource")
+            response["result"] = review_app.resource_content()
         elif method == "tools/call" and os.environ.get("AGILE_WORKER_MODE") == "1":
             response["result"] = {"isError": True, "content": [{"type": "text", "text": (
                 "ABT controller owns native validation and persistence. "
@@ -84,11 +93,17 @@ def process_message(line: str, engine: OrchestratorEngine, refine=None) -> str:
             params = msg.get("params", {})
             name = params.get("name")
             args = params.get("arguments") or {}
-            if name == REFINE_BACKLOG_TOOL_NAME:
+            if app and name == review_app.DECISION_TOOL["name"]:
+                response["result"] = review_app.tool_result(app.decide(**args))
+            elif app and name == review_app.STATE_TOOL["name"]:
+                response["result"] = review_app.tool_result(app.state(**args))
+            elif app and app.active and name != INSPECT_ARTIFACT_TOOL["name"] and name != REFINE_BACKLOG_TOOL_NAME:
+                response["result"] = review_app.tool_result({"status": "blocked", "reason": "Refinement review in progress", "recovery": "Finish the pending native review before modifying artifacts."})
+            elif name == REFINE_BACKLOG_TOOL_NAME:
                 result = (refine(args) if refine else {
                     "status": "blocked", "reason": "Native host interaction is unavailable",
                     "recovery": "Invoke native refinement through an initialized MCP connection."})
-                response["result"] = {
+                response["result"] = review_app.tool_result(result) if app else {
                     "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=2)}],
                     **({"isError": True} if result.get("status") == "blocked" else {}),
                 }
@@ -147,6 +162,7 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
     protocol_version = "2024-11-05"
     active_request = None
     native_discovery = False
+    app = None
 
     def send(payload: dict) -> None:
         writer.write(json.dumps({"jsonrpc": "2.0", **payload}, ensure_ascii=False) + "\n")
@@ -188,6 +204,9 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
                                    destination=args.get("destination"))
         if initial["status"] != "next":
             return initial
+        if app:
+            return app.start(lambda presentation: engine.refine_backlog(args, presentation),
+                             key=json.dumps(args, sort_keys=True, ensure_ascii=False))
         modes = capabilities.get("elicitation")
         if not isinstance(modes, dict) or (modes and "form" not in modes):
             return {"status": "blocked", "reason": "Host did not declare native MCP elicitation",
@@ -214,16 +233,19 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
                                     and isinstance(modes, dict) and "form" in modes)
             if msg.get("method") == "initialize":
                 capabilities = msg.get("params", {}).get("capabilities", {})
+                app = review_app.AppReviewSession() if review_app.supports_ui(capabilities) and os.environ.get("AGILE_WORKER_MODE") != "1" else None
                 requested = msg.get("params", {}).get("protocolVersion")
                 protocol_version = requested if requested in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"} else "2025-11-25"
         except (ValueError, AttributeError):
             continue
         active_request = msg.get("id")
-        res = process_message(line, engine, refine)
+        res = process_message(line, engine, refine, app)
         active_request = None
         if res:
             writer.write(res + "\n")
             writer.flush()
+    if app:
+        app.close()
 
 
 if __name__ == "__main__":

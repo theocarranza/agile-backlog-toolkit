@@ -13,7 +13,8 @@
     },
     "provider_id": {"type": "string", "minLength": 1},
     "parent_id": {"type": "string", "minLength": 1},
-    "story_points": {"type": "number", "exclusiveMinimum": 0}
+    "story_points": {"type": "number", "exclusiveMinimum": 0},
+    "refinement_maturity": {"enum": ["draft", "refined"]}
   },
   "allOf": [
     {

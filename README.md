@@ -66,14 +66,26 @@ $agile-backlog-toolkit:refine-backlog backlog/DAY-001-task-counts.md
 
 Or ask in natural language: **“Use refine-backlog on this idea: show both active and completed task counts.”**
 
-The controlled full refinement flow currently requires the Codex host, signed-in Codex CLI, native MCP form capability, and the local artifact destination. Other installed hosts and remote providers can use the individual native skills; controlled execution must report unsupported capabilities instead of claiming completion. See [native worker execution](docs/native-worker-execution.md).
+The controlled full refinement flow currently requires the Codex host, signed-in Codex CLI, the local artifact destination, and a compatible native review capability (MCP Apps or native MCP forms). Other installed hosts and remote providers can use the individual native skills; controlled execution must report unsupported capabilities instead of claiming completion. See [native worker execution](docs/native-worker-execution.md).
 
 ### Example: show both task counts
 
-1. The agent examines the idea and proposes one appropriately sized Story.
-2. You review the proposed scope and approve the local work.
-3. The agent enriches the Story, creates its plan, proposes Tasks, and continues through the selected, approved Task set.
-4. The agent enriches each selected Task in its existing file, checks the backlog, and returns the artifacts.
+1. Review the proposed hierarchy (one appropriately sized Story in this example).
+2. Review and accept the actual draft work items.
+3. Review the refined work items, with the original description preserved.
+4. Review the Story's breakdown plan and select its Tasks. Agile completes and validates the approved Task set.
+
+On MCP Apps-capable Codex hosts, these are distinct visual review screens in a single reusable component. Select a work item to inspect its full Markdown, request changes, or approve the proposal. Long documents scroll independently of the controls. A loading indicator shows when the native controller is preparing the next review.
+
+```mermaid
+flowchart LR
+    H[Hierarchy] --> D[Drafts]
+    D --> R[Refined work items]
+    R --> B[Story breakdown]
+    B --> C[Validated backlog]
+```
+
+Unresolved product/design or technical decisions remain explicitly marked for their owners. Agile does not invent answers to fill those gaps. An unanswered review remains pending while the native connection lives; if the connection closes, resume using the same input or saved artifact.
 
 The agent asks for genuine decisions, not for the next skill name. An accepted in-place refinement is not a new approval request for each mechanical file transformation. Changes to scope or destination still require a new decision.
 
@@ -104,7 +116,8 @@ Re-use the same entry skill with the relevant artifact:
 | Starting point | What Agile does first |
 | --- | --- |
 | Idea or design | Generate a work item |
-| Raw Feature or Story | Enrich it in the same file |
+| Raw Feature | Complete its required Story hierarchy, then refine the work items in place |
+| Raw Story | Enrich it in the same file |
 | Enriched Feature | Decompose into the required Stories |
 | Enriched Story | Prepare or reconcile its plan and Tasks |
 | Existing incomplete Task set | Refine the unfinished Tasks; reuse existing files |

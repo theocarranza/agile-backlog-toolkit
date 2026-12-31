@@ -135,6 +135,8 @@ def validate_source_package(source_root: Path) -> tuple[str, ...]:
         proot / "orchestrator_core" / "__init__.py",
         proot / "orchestrator_core" / "native_worker.py",
         proot / "orchestrator_core" / "native_refinement.py",
+        proot / "orchestrator_core" / "review_app.py",
+        proot / "orchestrator_core" / "review_app.html",
         proot / "references" / "native-worker-contract.md",
         proot / "bin/agile-backlog-toolkit",
     )

@@ -33,7 +33,7 @@ automatically — see `estimation.md`. Written by hand it is equally valid; eith
 value is an honest state and the validator treats it as `SKIP`.
 
 **Hard constraint:** do NOT include a `status:` key — the draft contract forbids `status`
-in `Tickets/`. Lifecycle lives in the selected provider, not in frontmatter.
+in `Tickets/`. Lifecycle lives in the selected provider, not in frontmatter. The optional `refinement_maturity: draft | refined` describes the work-item document, not a tracker lifecycle state. The native controller records draft only after hierarchy and draft review, and refined only after the exact refined content is accepted. Existing unmarked documents retain their native format-based maturity inspection.
 
 ## Filename (hook-validated)
 

@@ -46,7 +46,7 @@ class FrontmatterSequences(unittest.TestCase):
             with tempfile.TemporaryDirectory() as draftdir:
                 draft = Fixture(Path(draftdir))
                 draft.story(raw=True, parent=FEATURE)
-                child_text = (draft.root / STORY).read_text()
+                child_text = (draft.root / STORY).read_text() + "\n- [ ] Both totals stay accurate.\n"
             parent_text = parent.read_text().replace("\n---\n", "\nchild_refs:\n" +
                          "".join("  - " + path + "\n" for path in child_paths) + "---\n", 1)
             # No existing children, just like a newly approved Feature with three proposed Stories.
@@ -68,6 +68,6 @@ class FrontmatterSequences(unittest.TestCase):
             controller = NativeRefinement(fixture.root, Worker(), ask)
             controller.artifacts = fixture.root / "AI_Codex"
             controller._ordinary("decompose-backlog", {"parent": FEATURE, "expected_child_type": "User Story", "existing_children": []})
-            self.assertEqual(len(decisions), 1)
+            self.assertEqual(len(decisions), 2)
             self.assertEqual(parse_frontmatter(parent.read_text())[0]["child_refs"], child_paths)
             self.assertTrue(all((fixture.root/path).is_file() for path in child_paths))
