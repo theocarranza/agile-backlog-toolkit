@@ -68,6 +68,6 @@ class FrontmatterSequences(unittest.TestCase):
             controller = NativeRefinement(fixture.root, Worker(), ask)
             controller.artifacts = fixture.root / "AI_Codex"
             controller._ordinary("decompose-backlog", {"parent": FEATURE, "expected_child_type": "User Story", "existing_children": []})
-            self.assertEqual(len(decisions), 1)
+            self.assertEqual(len(decisions), 2)
             self.assertEqual(parse_frontmatter(parent.read_text())[0]["child_refs"], child_paths)
             self.assertTrue(all((fixture.root/path).is_file() for path in child_paths))

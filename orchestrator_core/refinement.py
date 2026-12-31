@@ -354,7 +354,8 @@ def _inspect_tree(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
     if issue:
         return issue
     if node.record.type == "User Story":
-        return _inspect_story(backlog, node, children)
+        # Prepare the full hierarchy before starting any Story breakdown.
+        return None
     if node.record.type in {"Epic", "Feature"}:
         issue = _declared_children(backlog, node, children)
         if issue:
@@ -371,6 +372,14 @@ def _inspect_tree(backlog: Backlog, node: Ticket) -> dict[str, Any] | None:
 
 def _descendants(backlog: Backlog, node: Ticket) -> tuple[Ticket, ...]:
     return (node,) + tuple(desc for child in backlog.children(node) for desc in _descendants(backlog, child))
+
+
+def _work_item_tree(backlog: Backlog, item: Ticket) -> dict[str, Any]:
+    """Linked results preserve the exact native hierarchy; paths remain compatible."""
+    return {"path": backlog.ref(item.path), "title": item.record.title,
+            "type": item.record.type, "role": item.record.frontmatter.get("task_role"),
+            "plans": [backlog.ref(plan.path) for plan in backlog.story_plans(item)] if item.record.type == "User Story" else [],
+            "children": [_work_item_tree(backlog, child) for child in backlog.children(item)]}
 
 
 def _inspect(backlog: Backlog, source: str, kind: str) -> dict[str, Any]:
@@ -426,9 +435,14 @@ def _inspect(backlog: Backlog, source: str, kind: str) -> dict[str, Any]:
             if issue:
                 return {"root": backlog.ref(root.path), **issue}
             items = _descendants(backlog, root)
+            for story in (item for item in items if item.record.type == "User Story"):
+                issue = _inspect_story(backlog, story, backlog.children(story))
+                if issue:
+                    return {"root": backlog.ref(root.path), **issue}
             plans = tuple(plan for item in items if item.record.type == "User Story" for plan in backlog.story_plans(item))
             return {"status": "complete", "root": backlog.ref(root.path),
                     "work_items": [backlog.ref(item.path) for item in items],
+                    "work_item_tree": _work_item_tree(backlog, root),
                     "plans": [backlog.ref(plan.path) for plan in plans],
                     "validated": [backlog.ref(item.path) for item in items]}
         source_ref = backlog.ref(path)

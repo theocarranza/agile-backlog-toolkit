@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agile backlog review</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.55 system-ui,-apple-system,sans-serif;color:var(--color-text-primary,CanvasText);--line:color-mix(in srgb,currentColor 17%,transparent);--subtle:color-mix(in srgb,currentColor 69%,transparent);--accent:#3574df;--selected:color-mix(in srgb,#3574df 18%,transparent);--warn:color-mix(in srgb,#c69228 13%,transparent)}
+*{box-sizing:border-box}body{margin:0;background:transparent;color:inherit;padding:14px}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:20px;line-height:1.2;margin:0}h2{font-size:18px;line-height:1.35;margin:3px 0 12px}h3{font-size:15px;margin:14px 0 5px}
+p{margin:5px 0 10px}small,.muted{color:var(--subtle);font-size:12px}.badge{padding:3px 9px;border-radius:12px;background:var(--selected);font-size:12px}.count{margin-left:auto;color:var(--subtle)}
+.steps{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:13px 0}
+.step{color:var(--subtle);padding:4px 9px;border-radius:16px;font-size:13px}
+.step[aria-current=step]{border:1px solid var(--accent);background:var(--selected);color:inherit;font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(170px,32%) minmax(0,1fr);min-height:390px;max-height:560px}
+nav{border-right:1px solid var(--line);padding:14px 10px 14px 0;overflow:auto}
+.tree-row{display:flex;align-items:center;gap:6px;margin:2px 0;border-radius:7px}
+.tree-row[aria-selected=true]{background:var(--selected)}
+.tree-row button{flex:1;text-align:left;border:0;background:transparent;color:inherit;padding:8px;min-width:0;overflow-wrap:anywhere;cursor:pointer}
+.tree-row .kind{display:block;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--subtle)}
+.tree-row .label{font-weight:550;font-size:13px}.tree-row input{margin-left:5px;accent-color:var(--accent)}
+article{min-width:0;overflow:auto;padding:14px 0 14px 18px;overflow-wrap:anywhere}
+#preview{max-width:68ch}#preview h1{font-size:18px;margin:13px 0 8px}#preview h2{font-size:16px;margin:13px 0 5px}#preview h3{font-size:14px;margin:10px 0 4px}#preview ul,#preview ol{margin:5px 0 9px;padding-left:20px}#preview li{margin:4px 0}
+#preview pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:6px;margin:12px 0;padding:10px;font:12px/1.5 ui-monospace,monospace}#preview .check{font-size:14px;line-height:1.5;margin:6px 0 6px 4px}.checkbox{display:inline-block;margin-right:7px}
+.child-result{margin:8px 0 8px 14px;border-left:1px solid var(--line);padding-left:10px}.child-result summary{cursor:pointer;font-weight:600}
+.open{padding:10px 12px;margin:13px 0 6px;background:var(--warn);border:1px solid color-mix(in srgb,#c69228 45%,transparent);border-radius:9px}.open h3{margin:0 0 6px}.note{padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.actions{border-top:1px solid var(--line);padding-top:12px;display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.actions .muted{margin-right:auto}
+button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:transparent;color:inherit;cursor:pointer}button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}button.primary{background:#2463d5;border-color:#2463d5;color:#fff;font-weight:600}button:disabled{opacity:.45;cursor:default}
+#status{font-size:12px;color:var(--subtle);margin-top:8px;min-height:19px}#feedback{width:100%;padding:10px;resize:vertical;border:1px solid var(--line);border-radius:8px;font:inherit;color:inherit;background:transparent;margin-top:8px}
+#revision-wrap{display:flex;gap:6px;flex-wrap:wrap;align-items:center}#raw-toggle{margin-left:auto;font-size:12px;padding:4px 8px}
+#omission{font-size:12px;margin-right:auto}#omission input{accent-color:var(--accent)}
+[hidden]{display:none!important}
+@media(max-width:570px){.layout{grid-template-columns:1fr;max-height:none;min-height:0}nav{max-height:210px;border-right:0;border-bottom:1px solid var(--line);padding-right:0}article{padding:12px 0;max-height:350px}.count{margin-left:0}.actions .muted{flex-basis:100%}h1{font-size:17px}}
+</style>
+</head>
+<body>
+<header><h1>Backlog refinement</h1><span class="badge" id="badge">Connecting</span><span class="count" id="count"></span></header>
+<div class="steps" id="steps" aria-label="Refinement stages"></div>
+<div id="layout" class="layout" hidden>
+<nav aria-label="Work-item hierarchy" id="tree"></nav>
+<article aria-label="Selected work item" id="document">
+  <div id="revision-wrap"><span id="kind" class="muted"></span><button id="raw-toggle">Exact source</button></div>
+  <h2 id="title"></h2><div id="preview"></div>
+  <section class="open" id="deferred" hidden><h3>Open decisions · deferred</h3><div id="notes"></div></section>
+</article>
+</div>
+<div id="terminal" hidden></div>
+<div id="changes" hidden><label for="feedback">Describe the requested changes</label><textarea rows="3" id="feedback" maxlength="8000"></textarea></div>
+<footer class="actions" id="actions" hidden>
+<span class="muted" id="hint"></span>
+<label id="omission" hidden><input type="checkbox" id="confirm">Explicitly omit unselected operational Tasks</label>
+<button id="cancel">Cancel</button><button id="revise">Request changes</button><button class="primary" id="approve">Approve</button>
+</footer>
+<p id="status" role="status" aria-live="polite">Waiting for native host…</p>
+<script>
+"use strict";
+const host=window.parent;
+const $=id=>document.getElementById(id);
+const mk=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+const send=payload=>host.postMessage({jsonrpc:"2.0",...payload},"*");
+const notify=(method,params={})=>send({method,params});
+const pending=new Map();let serial=0,current=null,selected=null,raw=false,busy=false,requested=false;
+let taskSelection=new Set();
+const stages=[["hierarchy","Hierarchy"],["drafts","Drafts"],["refined","Refined"],["breakdown","Breakdown"]];
+function request(method,params,timeout=1800000){
+  return new Promise((resolve,reject)=>{
+    const id=++serial;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("Host response timed out"))},timeout);
+    pending.set(id,{resolve,reject,timer});send({id,method,params});
+  });
+}
+const status=text=>{$("status").textContent=text};
+const resize=()=>notify("ui/notifications/size-changed",{height:Math.ceil(document.documentElement.scrollHeight)});
+function unwrap(result){
+  if(!result)throw new Error("Empty server response");
+  return result.structuredContent??JSON.parse(result.content[0].text);
+}
+const selectionMode=()=>Boolean(current?.schema?.properties?.selection);
+function selectable(doc){return selectionMode()&&doc.proposed&&doc.type==="Task"}
+function updateButtons(){
+  const docs=current?.documents??[];
+  const omitted=docs.some(d=>selectable(d)&&d.role&&d.role!=="delivery"&&!taskSelection.has(d.path));
+  $("omission").hidden=!omitted;
+  if(!omitted)$("confirm").checked=false;
+  const hasDelivery=docs.some(d=>selectable(d)&&d.role==="delivery"&&taskSelection.has(d.path));
+  $("approve").disabled=busy||(requested?!$("feedback").value.trim():selectionMode()&&(!hasDelivery||(omitted&&!$("confirm").checked)));
+  $("revise").disabled=busy;$("cancel").disabled=busy;$("feedback").disabled=busy;
+}
+function tree(){
+  const docs=current.documents;
+  const paths=new Set(docs.map(d=>d.path));
+  const ordered=[];
+  function add(doc,depth,seen){
+    if(seen.has(doc.path))return;seen.add(doc.path);ordered.push([doc,depth]);
+    docs.filter(d=>d.parent===doc.path).forEach(d=>add(d,depth+1,seen));
+  }
+  const seen=new Set();
+  docs.filter(d=>!paths.has(d.parent)).forEach(d=>add(d,0,seen));
+  docs.filter(d=>!seen.has(d.path)).forEach(d=>add(d,0,seen));
+  $("tree").replaceChildren(...ordered.map(([doc,depth])=>{
+    const row=mk("div",undefined,"tree-row");row.setAttribute("aria-selected",String(doc.path===selected));
+    row.style.marginLeft=Math.min(depth,4)*12+"px";
+    if(selectable(doc)){
+      const check=mk("input");check.type="checkbox";check.checked=taskSelection.has(doc.path);check.disabled=busy;
+      check.setAttribute("aria-label","Select "+doc.title);
+      check.addEventListener("change",()=>{check.checked?taskSelection.add(doc.path):taskSelection.delete(doc.path);updateButtons()});
+      row.append(check);
+    }
+    const button=mk("button");button.append(mk("span",doc.role?doc.type+" · "+doc.role:doc.type,"kind"),mk("span",doc.title,"label"));
+    button.title=doc.path;button.addEventListener("click",()=>{selected=doc.path;tree();preview();resize()});row.append(button);return row;
+  }));
+}
+function plainMarkdown(lines){
+  const nodes=[];let code=null;
+  for(const line of lines){
+    if(/^\s*```/.test(line)){if(code!==null){nodes.push(mk("pre",code.join("\n")));code=null}else code=[];continue}
+    if(code!==null){code.push(line);continue}
+    if(!line.trim())continue;
+    const heading=line.match(/^(#{1,6})\s+(.+)/);
+    if(heading){nodes.push(mk("h"+Math.min(3,heading[1].length),heading[2].replace(/\*\*/g,"")));continue}
+    const check=line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.+)/);
+    if(check){const row=mk("div",undefined,"check");row.append(mk("span",check[1]===" "?"☐":"☑","checkbox"),document.createTextNode(check[2].replace(/\*\*/g,"")));nodes.push(row);continue}
+    const list=line.match(/^\s*[-*]\s+(.+)/);
+    if(list){const last=nodes.at(-1);const ul=last?.tagName==="UL"?last:mk("ul");ul.append(mk("li",list[1].replace(/\*\*/g,"")));if(ul!==last)nodes.push(ul);continue}
+    nodes.push(mk("p",line.replace(/\*\*/g,"")));
+  }
+  if(code!==null)nodes.push(mk("pre",code.join("\n")));return nodes;
+}
+function preview(){
+  const doc=current.documents.find(d=>d.path===selected);
+  if(!doc)return;
+  $("kind").textContent=doc.type+(doc.proposed?" · proposed":" · existing");
+  $("title").textContent=doc.title;$("raw-toggle").textContent=raw?"Rendered content":"Exact source";
+  if(raw){$("preview").replaceChildren(mk("pre",doc.content));$("deferred").hidden=true}
+  else{
+    const lines=doc.body.split("\n");const active=doc.body.split(/^##\s+(?:📄\s*)?(?:Original Description|Descrição Original)\s*$/im)[0];
+    const notes=active.split("\n").filter(l=>/@TODO\b/i.test(l)).map(l=>l.replace(/^\s*[-*]\s*/,"").replace(/^@TODO\s*/i,""));
+    $("notes").replaceChildren(...notes.map(n=>mk("div",n,"note")));$("deferred").hidden=!notes.length;
+    $("preview").replaceChildren(...plainMarkdown(lines.filter(l=>!notes.length||!/@TODO\b/i.test(l))));
+  }
+}
+function resultTree(item){
+  const block=mk("details",undefined,"child-result");block.open=true;
+  block.append(mk("summary",item.type+" · "+item.title),mk("small",item.path,"muted"));
+  item.plans.forEach(p=>block.append(mk("p","Implementation plan: "+p,"muted")));
+  item.children.forEach(child=>block.append(resultTree(child)));
+  return block;
+}
+function show(data){
+  current=data;busy=false;requested=false;$("feedback").value="";$("changes").hidden=true;
+  $("terminal").hidden=data.status==="review_required";$("layout").hidden=data.status!=="review_required";$("actions").hidden=data.status!=="review_required";
+  if(data.status!=="review_required"){
+    $("badge").textContent=data.status;$("count").textContent="";
+    $("terminal").replaceChildren(mk("h2",data.status==="complete"?"Backlog ready":"Refinement "+data.status),
+      mk("p",data.reason??(data.status==="complete"?"Validated work items and plans are saved.":"No further changes")));
+    if(data.recovery)$("terminal").append(mk("p",data.recovery));
+    if(data.work_items)$("terminal").append(mk("p",data.work_items.length+" work items · "+data.plans.length+" plans"));
+    if(data.work_item_tree)$("terminal").append(resultTree(data.work_item_tree));
+    status(data.status==="complete"?"Native validation confirmed completion.":"");resize();return;
+  }
+  const phase=stages.find(s=>s[0]===data.stage)?.[1]??data.stage;
+  $("badge").textContent=phase+" review";
+  $("steps").replaceChildren(...stages.map(([k,v])=>{const el=mk("span",v,"step");if(k===data.stage)el.setAttribute("aria-current","step");return el}));
+  const types=["Epic","Feature","User Story","Task"];
+  $("count").textContent=types.map(t=>[t,data.documents.filter(d=>d.type===t).length]).filter(([,n])=>n).map(([t,n])=>n+" "+(n===1?t:t==="User Story"?"Stories":t+"s")).join(" · ");
+  const proposed=data.documents.filter(d=>d.proposed);
+  selected=(proposed.find(d=>d.type==="User Story")??proposed.find(d=>d.type==="Task")??proposed[0]??data.documents[0])?.path;
+  raw=false;taskSelection=new Set(proposed.filter(selectable).map(d=>d.path));$("confirm").checked=false;
+  $("hint").textContent=selectionMode()?"Review the saved plan and select Tasks.":"Review the exact proposed "+phase.toLowerCase()+".";
+  $("approve").textContent=selectionMode()?"Approve selected Tasks":"Approve "+phase.toLowerCase();
+  status("Awaiting your decision. No proposed changes have been applied.");tree();preview();updateButtons();resize();
+}
+async function decide(answer){
+  if(busy||current?.status!=="review_required")return;busy=true;updateButtons();tree();status("Continuing native refinement…");
+  try{
+    const result=unwrap(await request("tools/call",{name:"refinement-review-decision",arguments:{run_id:current.run_id,revision:current.revision,answer}}));
+    if(result.status==="blocked"&&!result.run_id){
+      busy=false;status(result.reason+" "+(result.recovery??""));updateButtons();tree();resize();return;
+    }
+    show(result);
+  }catch(e){busy=false;status("Decision response unavailable: "+e.message+". Refresh to recover.");updateButtons();tree();resize()}
+}
+$("raw-toggle").addEventListener("click",()=>{raw=!raw;preview();resize()});
+$("feedback").addEventListener("input",updateButtons);$("confirm").addEventListener("change",updateButtons);
+$("revise").addEventListener("click",()=>{
+  if(busy)return;if(!requested){requested=true;$("changes").hidden=false;$("approve").textContent="Submit requested changes";$("feedback").focus();}
+  else{requested=false;$("changes").hidden=true;$("approve").textContent=selectionMode()?"Approve selected Tasks":"Approve "+current.stage;}
+  updateButtons();resize();
+});
+$("approve").addEventListener("click",()=>{
+  if(requested){decide(selectionMode()?{selection:["other"],other:$("feedback").value}:{decision:"request_changes",feedback:$("feedback").value});return}
+  decide(selectionMode()?{selection:[...taskSelection],confirm_omissions:$("confirm").checked}:{decision:"approve"});
+});
+$("cancel").addEventListener("click",()=>decide(selectionMode()?{selection:["cancel"]}:{decision:"decline"}));
+window.addEventListener("message",event=>{
+  if(event.source!==host)return;const m=event.data;if(!m||m.jsonrpc!=="2.0")return;
+  if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);return}
+  if(m.method==="ui/notifications/tool-result"){
+    try{const data=unwrap(m.params);show(data);if(data.status==="review_required"){
+      request("tools/call",{name:"refinement-review-state",arguments:{run_id:data.run_id}},15000).then(v=>{if(!busy)show(unwrap(v))}).catch(()=>{});
+    }}catch(e){status(e.message)}
+  }
+});
+request("ui/initialize",{appInfo:{name:"Agile backlog review",version:"1.0.0"},appCapabilities:{},protocolVersion:"2026-01-26"},30000)
+.then(()=>{notify("ui/notifications/initialized");status("Host connected. Waiting for review…");resize()}).catch(e=>status(e.message));
+new ResizeObserver(resize).observe(document.body);
+</script>
+</body>
+</html>

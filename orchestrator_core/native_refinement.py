@@ -165,7 +165,8 @@ def _detail_pages(text: str, *, size: int = 1100) -> tuple[str, ...]:
 
 def approve_schema():
     return {"type": "object", "properties": {"decision": {"type": "string",
-                "title": "Approve scope and in-place refinement", "enum": ["approve", "review_details", "decline"]}},
+                "title": "Approve review", "enum": ["approve", "review_details", "request_changes", "decline"]},
+                "feedback": {"type": "string", "title": "Requested changes (if applicable)"}},
             "required": ["decision"]}
 
 
@@ -213,6 +214,7 @@ class NativeRefinement:
         self.approved: set[Path] = set()
         self.reports: list[str] = []
         self.artifacts = None
+        self.root = None
 
     def _persist(self, changes):
         persist_approved_markdown(self.artifacts,
@@ -243,7 +245,43 @@ class NativeRefinement:
             raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
         return result, changes_from_result(self.project, self.artifacts, result), before
 
-    def _ask_with_details(self, compact, schema, details, field):
+    def _review_payload(self, stage, summary, changes, plan=None):
+        """Project exact native artifacts into one read-only review document tree."""
+        proposed = {c.path: c for c in changes}
+        roots = [c.path for c in changes if c.record.type in WORK_ITEM_TYPES and not c.record.parent_id]
+        root = self.root or (roots[0] if roots else None)
+        candidates = {path: Change(path, path.read_text(encoding="utf-8"), digest(path))
+                      for path in (self.artifacts / "Tickets").rglob("*.md")
+                      if path.is_file() and path.resolve().is_relative_to(self.artifacts)}
+        candidates.update(proposed)
+
+        def belongs(path, seen=frozenset()):
+            if path in seen or path not in candidates:
+                return False
+            if path == root or path in proposed:
+                return True
+            parent = candidates[path].record.parent_id
+            return bool(parent and belongs(resolve(self.project, parent), seen | {path}))
+
+        related = {path: c for path, c in candidates.items() if belongs(path)}
+        if plan is not None:
+            related[plan] = Change(plan, plan.read_text(encoding="utf-8"), digest(plan))
+
+        def document(c):
+            md, body = parse_frontmatter(c.content)
+            is_ticket = md.get("type") == "ticket"
+            return {"path": ref(self.project, c.path),
+                    "title": c.record.title if is_ticket else (next((line[2:] for line in body.splitlines() if line.startswith("# ")), c.path.stem)),
+                    "type": c.record.type if is_ticket else ("Implementation plan" if md.get("type") == "implementation-plan" else "Specification"),
+                    "parent": c.record.parent_id if is_ticket else md.get("story"),
+                    "role": md.get("task_role"), "body": body, "content": c.content,
+                    "proposed": c.path in proposed, "prior_revision": c.before}
+        return {"stage": stage, "summary": summary, "root": ref(self.project, root) if root else None,
+                "documents": [document(c) for c in related.values()]}
+
+    def _ask_with_details(self, compact, schema, details, field, *, payload=None):
+        if hasattr(self.ask, "review") and payload is not None:
+            return self.ask.review(payload, compact, schema, details)
         while True:
             answer = self.ask(compact,schema)
             choice = answer.get(field) if answer else None
@@ -261,13 +299,21 @@ class NativeRefinement:
                 if selected.get("decision") != "next_page" or "next_page" not in options:
                     raise WorkerFailure("Invalid review navigation choice")
 
-    def _approve(self, summary, changes, before):
-        answer = self._ask_with_details(_compact_proposal_text(self.project, summary, changes), approve_schema(),
-                                        _proposal_text(self.project, summary, changes),"decision")
-        if not answer or answer.get("decision") != "approve":
-            raise UserCancelled("User did not approve the proposed scope")
+    def _approve(self, summary, changes, before, *, stage="drafts"):
+        compact = _compact_proposal_text(self.project, summary, changes)
+        answer = self._ask_with_details(compact, approve_schema(),
+                                        _proposal_text(self.project, summary, changes),"decision",
+                                        payload=self._review_payload(stage, summary, changes))
         if snapshot(self.artifacts) != before:
             raise WorkerFailure("Artifacts changed while approval was pending; inspect again")
+        if answer and answer.get("decision") == "request_changes":
+            feedback = answer.get("feedback")
+            if not isinstance(feedback, str) or not feedback.strip():
+                raise WorkerFailure("Describe requested changes before revising the proposal")
+            return feedback
+        if not answer or answer.get("decision") != "approve":
+            raise UserCancelled("User did not approve the proposed scope")
+        return None
 
     def _already_accepted(self, path: Path) -> bool:
         if path in self.approved:
@@ -360,7 +406,8 @@ class NativeRefinement:
                 if c.before is None:
                     raise WorkerFailure("Enrichment or repair must edit the exact existing artifact")
                 same_identity(c)
-            needs_approval = result["scope_changed"] or not all(self._already_accepted(c.path) for c in changes)
+            needs_approval = (result["scope_changed"] or any(c.record.type != "Task" for c in changes)
+                              or not all(self._already_accepted(c.path) for c in changes))
         return changes, needs_approval
 
     def _ordinary(self, skill, inputs):
@@ -375,12 +422,22 @@ class NativeRefinement:
                 feedback = {"repair": str(error)}
                 continue
             if needs_approval:
-                self._approve(result["summary"], changes, before)
+                # A hierarchy is a separate scope decision from reviewing the actual draft text.
+                stages = ("hierarchy", "drafts") if skill in ("generate-work-item", "decompose-backlog") else ("refined",)
+                feedback_request = None
+                for stage in stages:
+                    feedback_request = self._approve(result["summary"], changes, before, stage=stage)
+                    if feedback_request:
+                        break
+                if feedback_request:
+                    feedback = {"requested_review_change": feedback_request}
+                    continue
             if (skill == "generate-work-item" and inputs.get("source_kind") == "path"
                     and digest(resolve(self.project, inputs["source_ref"])) != inputs["source_digest"]):
                 raise WorkerFailure("Source document changed during proposal approval")
             self._persist(changes)
             return
+        raise WorkerFailure("Review changes did not converge; retry the same source")
 
     def _breakdown(self, inputs):
         story = resolve(self.project,inputs["work_item_ref"])
@@ -437,7 +494,10 @@ class NativeRefinement:
                 if not complete_task_roles((*existing,*roles),excluded):
                     raise WorkerFailure("Existing and proposed Tasks do not satisfy the recorded native role selection")
                 if result["scope_changed"]:
-                    self._approve(result["summary"],tasks,before)
+                    requested = self._approve(result["summary"],tasks,before,stage="breakdown")
+                    if requested:
+                        feedback = {"requested_task_change": requested}
+                        continue
                 self._persist(self._estimate(story,tasks,prior_paths))
                 return
             if inputs.get("existing_tasks"):
@@ -455,8 +515,9 @@ class NativeRefinement:
                 f"Saved and verified plan: {ref(self.project,plan)}\n"
                 + _compact_proposal_text(self.project,result["summary"],tasks)
                 + "\n\nApprove all or select exact Tasks. Explicitly confirm omitted operational roles.",
-                selection_schema(self.project,tasks),_proposal_text(self.project,result["summary"],tasks),"selection")
-            if choice is None:
+                selection_schema(self.project,tasks),_proposal_text(self.project,result["summary"],tasks),"selection",
+                payload=self._review_payload("breakdown",result["summary"],tasks,plan=plan))
+            if choice is None or choice.get("selection") == ["cancel"]:
                 raise UserCancelled("No Task selection approved")
             if snapshot(self.artifacts) != before:
                 raise WorkerFailure("Plan or Task artifacts changed while selection was pending")
@@ -524,6 +585,8 @@ class NativeRefinement:
                 previous_action = signature
                 if repeated >= 2:
                     raise WorkerFailure("Native operation still reports the same unfinished contract after two attempts")
+                if action.get("root"):
+                    self.root = resolve(self.project, action["root"])
                 skill=action["skill"]
                 if skill not in INSPECTOR_SKILLS:
                     raise WorkerFailure(f"Unknown native refinement action: {skill}")

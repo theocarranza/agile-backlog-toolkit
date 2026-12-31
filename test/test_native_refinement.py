@@ -112,7 +112,7 @@ class TestNativeRefinement(unittest.TestCase):
 
     def test_idea_with_one_root_and_task_decision(self):
         events,decisions=self.scenario(lambda f:None,IDEA,"idea")
-        self.assertEqual(len(decisions),2)
+        self.assertEqual(len(decisions),4)
         self.assertEqual(events[:4],[("generate-work-item","propose"),("enrich-work-item","propose"),
                                        ("generate-breakdown-work-items","plan"),("generate-breakdown-work-items","propose")])
 
@@ -142,7 +142,7 @@ class TestNativeRefinement(unittest.TestCase):
             controller = NativeRefinement(fixture.root,ClarifyingWorker(fixture),ask)
             outcome=controller.run(IDEA,source_kind="idea")
             self.assertEqual(outcome["status"],"complete",outcome)
-            self.assertEqual([fields[0] for fields in questions],["decision","selection"])
+            self.assertEqual([fields[0] for fields in questions],["decision","decision","decision","selection"])
             self.assertIn("@TODO (product/design)",(fixture.root/"AI_Codex/Specs/task-counts-spec.md").read_text())
 
     def test_repeated_clarification_fails_without_asking_or_writing(self):
@@ -255,7 +255,7 @@ class TestNativeRefinement(unittest.TestCase):
             controller.artifacts=fixture.root/"AI_Codex"
             controller._ordinary("decompose-backlog",{"parent":EPIC,"expected_child_type":"Feature","existing_children":[]})
             self.assertEqual(len(worker.events),2)
-            self.assertEqual(len(approvals),1)
+            self.assertEqual(len(approvals),2)
             self.assertTrue((fixture.root/FEATURE).exists())
 
     def test_coverage_only_child_repair_preserves_parent_bytes(self):

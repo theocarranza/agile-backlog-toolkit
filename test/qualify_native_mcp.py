@@ -35,7 +35,7 @@ def choose(properties: dict, message: str) -> dict:
     raise RuntimeError("Unexpected native question schema")
 
 
-def qualify(workspace: Path, case: str, timeout: int) -> dict:
+def qualify(workspace: Path, case: str, timeout: int, *, mcp_app: bool = False) -> dict:
     project, evidence = workspace / case, workspace / (case + "-evidence")
     evidence.mkdir()
     if case == "inline-idea":
@@ -106,18 +106,38 @@ def qualify(workspace: Path, case: str, timeout: int) -> dict:
                 elif message.get("id") == identifier:
                     if "error" in message:
                         raise RuntimeError(message["error"])
-                    return json.loads(message["result"]["content"][0]["text"]), decisions
+                    return (message["result"].get("structuredContent") or json.loads(message["result"]["content"][0]["text"])), decisions
         try:
+            capabilities = {"elicitation": {"form": {}}}
+            if mcp_app:
+                capabilities["extensions"] = {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}
             send({"id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}}}}})
+                "protocolVersion": "2025-11-25", "capabilities": capabilities}})
             assert receive()["result"]["protocolVersion"] == "2025-11-25"
             send({"method": "notifications/initialized"})
             args = {"source": source, "source_kind": "idea" if case == "inline-idea" else "path"}
             result, decisions = call(2, "refine-backlog", args)
+            stages = []
+            if mcp_app:
+                if decisions:
+                    raise RuntimeError("UI host unexpectedly received a plaintext native question")
+                send({"id": 1000, "method": "resources/read", "params": {"uri": "ui://agile-backlog-toolkit/review-v1.html"}})
+                resource = receive()["result"]["contents"][0]
+                assert resource["mimeType"] == "text/html;profile=mcp-app"
+                while result["status"] == "review_required":
+                    stages.append(result["stage"])
+                    assert result["documents"] and len(result["revision"]) == 64
+                    fields = result["schema"]["properties"]
+                    answer = {"selection": ["all"]} if "selection" in fields else {"decision": "approve"}
+                    result, extra = call(1001 + decisions, "refinement-review-decision", {
+                        "run_id": result["run_id"], "revision": result["revision"], "answer": answer})
+                    if extra:
+                        raise RuntimeError("UI decision unexpectedly invoked plaintext elicitation")
+                    decisions += 1
             after = work_snapshot(project)
             inspected, _ = call(3, "inspect-artifact", args)
             record = {"case": case, "status": result["status"], "result": result, "decisions": decisions,
-                      "readback": inspected, "before": before, "after": after}
+                      "readback": inspected, "before": before, "after": after, "review_stages": stages}
             if result["status"] == "complete":
                 repeated, repeated_decisions = call(4, "refine-backlog", args)
                 record["reentry"] = repeated
@@ -153,6 +173,7 @@ def main() -> int:
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--case", choices=ENTRIES, action="append")
     parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--mcp-app", action="store_true", help="Use the real MCP Apps review protocol with synthetic test-only decisions.")
     args = parser.parse_args()
     if not shutil.which("codex"):
         parser.error("A signed-in native Codex CLI must be on PATH")
@@ -160,7 +181,7 @@ def main() -> int:
     directory.mkdir(parents=True, exist_ok=False)
     results = []
     for case in args.case or ENTRIES:
-        result = qualify(directory, case, args.timeout)
+        result = qualify(directory, case, args.timeout, mcp_app=args.mcp_app)
         results.append(result)
         (directory / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
         print(case, result["status"], flush=True)

@@ -94,9 +94,7 @@ story-point justification with the per-driver MAX. The enriched body IS the exac
 narrative paragraphs inside sections (not emoji headings; not story-point driver tables).
 Glossary-verify via `../generate-plain-language-documentation/references/assets/tech-glossary-en-pt-br.json`
 when locale is pt-BR.
-**── FINAL REVIEW —** show the final body. For local delivery, if the composite refinement
-approval covered the same split and in-place refinement/persistence, do not ask again solely to
-save those same artifacts. Ask only if there is a new material decision. Obtain approval of the
+**── FINAL REVIEW —** show the final body. For local delivery, when the composite workflow supplies a separate refined-artifact review, show the exact refined content before saving. Do not ask again solely to save content that has already been reviewed. Obtain approval of the
 exact remote publication before any remote provider write.
 
 ### 5. CREATE
