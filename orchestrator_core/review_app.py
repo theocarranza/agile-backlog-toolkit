@@ -67,8 +67,7 @@ def tool_result(result: dict) -> dict:
 class AppReviewSession:
     """Single-use review capabilities scoped to one native controller invocation."""
 
-    def __init__(self, *, timeout: float = 1800):
-        self.timeout = timeout
+    def __init__(self):
         self.run_id: str | None = None
         self.current: dict | None = None
         self._events: Queue = Queue()
@@ -121,10 +120,12 @@ class AppReviewSession:
                  **payload, "schema": schema}
         revision = hashlib.sha256(json.dumps(exact, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         self._events.put({"status": "review_required", **exact, "revision": revision})
-        try:
-            return self._answers.get(timeout=self.timeout)
-        except Empty:
-            return None
+        # Human review has no execution deadline. The native controller is
+        # suspended, and the MCP request has already returned the proposal.
+        answer = self._answers.get()
+        if answer is None:
+            raise RuntimeError("Review connection closed before a decision was recorded")
+        return answer
 
     def __call__(self, message: str, schema: dict) -> dict | None:
         # Every existing decision uses the typed review method. No hidden

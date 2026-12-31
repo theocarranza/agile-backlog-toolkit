@@ -1,6 +1,8 @@
 """The native controller remains authoritative behind the MCP Apps presentation."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from queue import Queue, Empty
+from unittest.mock import patch
 import json
 import unittest
 
@@ -115,6 +117,38 @@ class ReviewAppTest(unittest.TestCase):
             second = app.decide(first["run_id"], first["revision"], {"decision": "approve"})
             done = app.decide(second["run_id"], second["revision"], {"decision": "decline"})
             self.assertEqual(done["status"], "cancelled")
+            self.assertEqual(fixture.snapshot(), before)
+
+    def test_idle_review_stays_pending_and_disconnect_is_not_decline(self):
+        with TemporaryDirectory() as directory:
+            fixture = Fixture(Path(directory))
+            before = fixture.snapshot()
+            app = AppReviewSession()
+            # Simulate immediate expiry if the adapter imposes any timed wait
+            # on a human decision. This reproduces the old 30-minute defect
+            # without making the test sleep or altering worker deadlines.
+            get = Queue.get
+            def simulate_elapsed(queue, block=True, timeout=None):
+                if queue is app._answers and timeout is not None:
+                    raise Empty()
+                return get(queue, block=block, timeout=timeout)
+            with patch.object(Queue, "get", simulate_elapsed):
+                first = app.start(lambda ask: NativeRefinement(fixture.root, ScriptWorker(fixture), ask).run(IDEA, source_kind="idea"))
+                self.assertEqual(first["stage"], "hierarchy")
+                self.assertTrue(app.active)
+                self.assertEqual(app.state(first["run_id"]), first)
+            self.assertEqual(fixture.snapshot(), before)
+            app.close()
+            interrupted = app.state(first["run_id"])
+            self.assertEqual(interrupted["status"], "blocked")
+            self.assertIn("connection closed", interrupted["reason"])
+            self.assertIn("Retry the same artifact", interrupted["recovery"])
+            self.assertEqual(fixture.snapshot(), before)
+            retry = app.start(lambda ask: NativeRefinement(fixture.root, ScriptWorker(fixture), ask).run(IDEA, source_kind="idea"))
+            self.assertEqual(retry["stage"], "hierarchy")
+            self.assertNotEqual(first["revision"], retry["revision"])
+            self.assertEqual(app.decide(first["run_id"], first["revision"], {"decision": "approve"})["status"], "blocked")
+            self.assertEqual(app.decide(retry["run_id"], retry["revision"], {"decision": "decline"})["status"], "cancelled")
             self.assertEqual(fixture.snapshot(), before)
 
     def test_request_changes_returns_to_same_native_phase_without_writing(self):
