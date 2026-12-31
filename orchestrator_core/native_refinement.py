@@ -8,12 +8,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from .ingest import ingest_from_text, ingest_file, parse_frontmatter
+from .ingest import ingest_from_text, ingest_file, parse_frontmatter, replace_frontmatter_fields
 from .project_config import load_project_config
 from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, PLACEHOLDER, complete_task_roles,
                          inspect_artifact, Ticket, _missing_criteria, _refs, _normalized)
 from .providers.filesystem import persist_approved_markdown
 from .native_worker import WorkerFailure
+from .artifact_validator import resolve_language, SECTION_LABELS_BY_LANGUAGE
+from .output_formats import (enriched_content, enriched_headings, GENERATE_SECTIONS_BY_LANGUAGE,
+                             FEATURE_SECTIONS_BY_LANGUAGE, EPIC_SECTIONS_BY_LANGUAGE)
 
 INSPECTOR_SKILLS = frozenset(("generate-work-item", "enrich-work-item", "decompose-backlog",
                               "generate-breakdown-work-items", "auto-fix-artifact"))
@@ -112,36 +115,63 @@ def validate_plan(project: Path, artifacts: Path, story: Path, change: Change):
             raise WorkerFailure("The planning phase may not invent or change the accepted Task selection")
 
 
-def _replace_frontmatter(text: str, updates: dict) -> str:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
-    if not match:
-        raise WorkerFailure("Plan is missing its native frontmatter")
-    lines = tuple(line for line in match[1].splitlines() if line.split(":", 1)[0].strip() not in updates)
-    entries = tuple(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in updates.items())
-    return "---\n" + "\n".join((*lines, *entries)) + "\n---\n\n" + text[match.end():]
-
 
 def _body(change: Change) -> str:
     return parse_frontmatter(change.content)[1]
 
 
 def _proposal_text(project: Path, summary: str, changes: tuple[Change, ...]) -> str:
-    # The actual work-item bodies, not the worker's summary alone, establish the proposal.
-    bodies = "\n\n".join(f"{ref(project,c.path)}\n{_body(c).strip()}"
-                         for c in changes if c.metadata.get("type") == "ticket")
-    return f"{summary}\n\n{bodies}".strip()
+    # Exact proposed bytes remain reviewable, including supporting documents.
+    return "\n\n".join((summary, *(f"{ref(project,c.path)}\n{c.content}" for c in changes))).strip()
+
+
+def _compact_proposal_text(project: Path, summary: str, changes: tuple[Change, ...], *, limit: int = 1400) -> str:
+    """Present a short decision, not a scrollable dump of whole documents."""
+    tickets = tuple(c for c in changes if c.metadata.get("type") == "ticket")
+    headers = [f"Review {len(tickets)} work item(s). Choose review_details for full proposed documents."]
+    sections = []
+    for c in tickets:
+        record = c.record
+        estimate = f" · {record.story_points:g} points" if record.story_points is not None else (
+                   f" · {record.effort_hours:g}h" if record.effort_hours is not None else "")
+        headers.append(f"• {record.title} ({c.metadata.get('task_role') or record.type}{estimate}) — {c.path.name}")
+        if c.before is not None and _body(c) == parse_frontmatter(c.path.read_text(encoding="utf-8"))[1]:
+            continue
+        relevant = []
+        lang = resolve_language(record.frontmatter)
+        labels = SECTION_LABELS_BY_LANGUAGE[lang]
+        wanted = {*GENERATE_SECTIONS_BY_LANGUAGE[lang], labels["what"], labels["acceptance_criteria"],
+                  *FEATURE_SECTIONS_BY_LANGUAGE[lang][:3], *EPIC_SECTIONS_BY_LANGUAGE[lang][2:5]}
+        for heading in enriched_headings(record.body):
+            if heading in wanted:
+                content = enriched_content(record.body,heading)
+                if content:
+                    relevant.append(content.strip())
+        if relevant:
+            sections.append("\n".join((record.title + ":", *relevant)))
+    text = "\n".join((*headers, *sections))
+    if len(text) <= limit:
+        return text
+    ending = "\n… Additional scope and full documents are available under review_details."
+    # Never imply the compact view is complete when the screen budget is exceeded.
+    return text[:limit-len(ending)].rsplit("\n",1)[0].rstrip()+ending
+
+
+def _detail_pages(text: str, *, size: int = 1100) -> tuple[str, ...]:
+    return tuple(text[i:i+size] for i in range(0,len(text),size)) or ("",)
 
 
 def approve_schema():
     return {"type": "object", "properties": {"decision": {"type": "string",
-                "title": "Approve scope and in-place refinement", "enum": ["approve", "decline"]}},
+                "title": "Approve scope and in-place refinement", "enum": ["approve", "review_details", "decline"]}},
             "required": ["decision"]}
 
 
 def selection_schema(project: Path, tasks: tuple[Change, ...]):
     choices = [{"const": "all", "title": "All (recommended)"},
                *({"const": ref(project, c.path), "title": c.record.title} for c in tasks),
-               {"const": "other", "title": "Other (describe)"}]
+               {"const": "other", "title": "Other (describe)"},
+               {"const": "review_details", "title": "Review full proposed documents"}]
     return {"type": "object", "properties": {
         "selection": {"type": "array", "title": "Select Tasks", "minItems": 1,
                       "items": {"anyOf": choices}, "default": ["all"]},
@@ -213,8 +243,27 @@ class NativeRefinement:
             raise WorkerFailure("Read-only worker changed artifacts before approval")
         return result, changes_from_result(self.project, self.artifacts, result), before
 
+    def _ask_with_details(self, compact, schema, details, field):
+        while True:
+            answer = self.ask(compact,schema)
+            choice = answer.get(field) if answer else None
+            if not (choice == "review_details" or (isinstance(choice,list) and "review_details" in choice)):
+                return answer
+            pages = _detail_pages(details)
+            for index, page in enumerate(pages):
+                options = (["next_page"] if index+1<len(pages) else []) + ["return_to_review","decline"]
+                selected = self.ask(f"Proposed details {index+1}/{len(pages)}\n\n{page}",
+                    {"type":"object","properties":{"decision":{"type":"string","enum":options}},"required":["decision"]})
+                if not selected or selected.get("decision") == "decline":
+                    return None
+                if selected.get("decision") == "return_to_review":
+                    break
+                if selected.get("decision") != "next_page" or "next_page" not in options:
+                    raise WorkerFailure("Invalid review navigation choice")
+
     def _approve(self, summary, changes, before):
-        answer = self.ask(_proposal_text(self.project, summary, changes), approve_schema())
+        answer = self._ask_with_details(_compact_proposal_text(self.project, summary, changes), approve_schema(),
+                                        _proposal_text(self.project, summary, changes),"decision")
         if not answer or answer.get("decision") != "approve":
             raise UserCancelled("User did not approve the proposed scope")
         if snapshot(self.artifacts) != before:
@@ -280,12 +329,22 @@ class NativeRefinement:
                 raise WorkerFailure("Decomposition must return the same parent with exact child references")
             declared = {resolve(self.project,r) for r in actual_refs}
             if not declared or len(declared) != len(actual_refs) or declared != observed | proposed:
-                raise WorkerFailure("Child proposal and exact selected references do not match")
+                raise WorkerFailure(
+                    f"Child proposal and exact selected references do not match: "
+                    f"parent child_refs={list(actual_refs)}, observed children={sorted(ref(self.project,p) for p in observed)}, "
+                    f"proposed children={sorted(ref(self.project,p) for p in proposed)}. "
+                    "Return all exact observed and proposed child paths in child_refs; preserve any already approved child references.")
+            findings = []
             for child in children:
-                _local_ticket(child,self.project)
-                same_identity(child)
-                if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
-                    raise WorkerFailure("Proposed child has incorrect native type or immediate parent")
+                try:
+                    _local_ticket(child,self.project)
+                    same_identity(child)
+                    if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
+                        raise WorkerFailure(f"{child.path.name}: proposed child has incorrect native type or immediate parent")
+                except WorkerFailure as error:
+                    findings.append(str(error))
+            if findings:
+                raise WorkerFailure("Invalid child proposals: " + "; ".join(findings))
             previously_selected = {resolve(self.project,r) for r in _refs(prior.get("child_refs"))}
             if inputs.get("missing_children") and declared != previously_selected:
                 raise WorkerFailure("Resume must retain the already approved child paths")
@@ -392,13 +451,11 @@ class NativeRefinement:
                 feedback = {"repair": reason, "required_roles": ["delivery", *DEFAULT_TASK_ROLES],
                             "previous_request": feedback}
                 continue
-            numbered = "\n".join(f"{i+1}. {c.record.title} ({roles[i]}) — {ref(self.project,c.path)}"
-                                   for i,c in enumerate(tasks))
-            choice = self.ask(f"Saved and verified plan: {ref(self.project,plan)}\n\n{result['summary']}\n\n{numbered}\n\n"
-                              + _proposal_text(self.project,"",tasks)
-                              + "\n\nApprove all (recommended), or select exact Tasks; selection includes in-place enrichment. "
-                                "Explicitly confirm any operational-role omission.",
-                              selection_schema(self.project,tasks))
+            choice = self._ask_with_details(
+                f"Saved and verified plan: {ref(self.project,plan)}\n"
+                + _compact_proposal_text(self.project,result["summary"],tasks)
+                + "\n\nApprove all or select exact Tasks. Explicitly confirm omitted operational roles.",
+                selection_schema(self.project,tasks),_proposal_text(self.project,result["summary"],tasks),"selection")
             if choice is None:
                 raise UserCancelled("No Task selection approved")
             if snapshot(self.artifacts) != before:
@@ -411,7 +468,7 @@ class NativeRefinement:
             indices = pick_tasks(choice,roles,tuple(ref(self.project,c.path) for c in tasks))
             selected = tuple(tasks[i] for i in indices)
             omissions = sorted(set(DEFAULT_TASK_ROLES)-{roles[i] for i in indices})
-            updated = _replace_frontmatter(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
+            updated = replace_frontmatter_fields(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
                                                       "task_roles":[roles[i] for i in indices],
                                                       "excluded_task_roles":omissions})
             estimated = self._estimate(story,selected,set(c.path for c in selected))
@@ -439,7 +496,7 @@ class NativeRefinement:
             raise WorkerFailure(result.get("report") or result.get("error") or "Native estimation blocked")
         self.reports.append(result.get("report") or result.get("reason") or "No capacity estimate available")
         hours={entry["item_id"]:entry["fields"]["effort_hours"] for entry in result.get("write_ops",[])}
-        adjusted=tuple(Change(c.path,_replace_frontmatter(c.content,{"effort_hours":hours[ref(self.project,c.path)]}),c.before)
+        adjusted=tuple(Change(c.path,replace_frontmatter_fields(c.content,{"effort_hours":hours[ref(self.project,c.path)]}),c.before)
                        if ref(self.project,c.path) in hours else c for c in candidates)
         return tuple(c for c in adjusted if c.path in proposed or digest(c.path)!=hashlib.sha256(c.content.encode()).hexdigest())
 

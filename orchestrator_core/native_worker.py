@@ -6,10 +6,13 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+NATIVE_ORCHESTRATOR_SERVER = "agile-backlog-toolkit-orchestrator"
 
 RESULT_SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -91,6 +94,10 @@ class CodexWorker:
             self._send({"method": "initialized"})
             self.thread_id = self._call("thread/start", {
                 "cwd": str(self.project), "sandbox": "read-only", "ephemeral": False,
+                # The outer ABT controller owns validation and persistence. A
+                # child must not invoke its own workflow server recursively.
+                "config": {"mcp_servers": {NATIVE_ORCHESTRATOR_SERVER: {
+                    "command": sys.executable, "args": ["-m", "orchestrator_core", "mcp"], "enabled": False}}},
             })["thread"]["id"]
             return self
         except BaseException:
@@ -148,7 +155,15 @@ class CodexWorker:
             raise WorkerFailure(self._disconnection())
         if "id" in message and "method" in message:
             # No implicit bypass of genuine host permission or interactive requests.
-            raise WorkerFailure(f"Native worker requested {message['method']}; this boundary requires host authorization.")
+            params = message.get("params") or {}
+            meta = params.get("_meta") or {}
+            server = params.get("serverName")
+            tool = meta.get("tool_name")
+            target = "/".join(str(value) for value in (server,tool) if value)[:200]
+            detail = f" for {target}" if target else ""
+            raise WorkerFailure(f"Native worker requested {message['method']}{detail}; "
+                                "this boundary requires host authorization. "
+                                "No worker permission was granted.")
         return message
 
     def _call(self, method: str, params: dict):
@@ -171,7 +186,8 @@ class CodexWorker:
         prompt = (
             f"${skill} Execute this exact native skill as a read-only ABT worker. "
             f"Read and follow the worker-mode contract at {contract}. "
-            "Do not write files or request user input yourself. Return the structured artifact proposal. "
+            "Do not write files, request user input yourself, or call ABT orchestrator MCP/CLI operations. "
+            "The controller supplies native findings and owns validation and persistence. Return the structured artifact proposal. "
             f"Native phase and inputs: {json.dumps({'phase': phase, 'inputs': inputs, 'feedback': feedback}, ensure_ascii=False)}"
         )
         started = self._call("turn/start", {

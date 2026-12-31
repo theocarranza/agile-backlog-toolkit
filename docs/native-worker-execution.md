@@ -90,3 +90,31 @@ A separate signed-in Codex 0.179.0 App Server **parent** invoked the installed A
 This verifies the actual host form request, response and end-to-end artifacts, not a visual click test in the Desktop renderer. The earlier Desktop single-choice canary was manually clicked. No claim is made that the multi-select renderer was visually inspected.
 
 Evidence parent: `01a2c9a4-975b-7870-ae7f-d9cdd47c1ea7`. The reproducible live diagnostic and saved per-case readback records are separate from ordinary CI.
+
+## DAY-002 follow-up: local 0.15.1-dev.1
+
+The actual Desktop DAY-002 trial saved the user-approved Feature and specification, then stopped during its first decomposition. The native worker proposed three Stories and valid block-sequence YAML in the Feature's `child_refs`. The shared, flat frontmatter parser recognized only flow lists, silently parsed the block as an empty value, and the controller's generic mismatch feedback incorrectly led the worker to search for a prior selected child set.
+
+The smallest owner-correct repair is in ABT's shared artifact parser: recognize flat block sequences and replace entire metadata fields without dangling continuation lines. The native controller reports the actual declared, observed and proposed paths. Replaying the captured proposal revealed three independently invalid raw Stories without the required specification links; the controller now aggregates those native validation failures in one repair request, and the native worker contract explicitly requires the canonical decomposition draft shape or the real raw-format spec link. No validation guard was removed.
+
+Regression coverage: four focused tests for block/flow equivalence, indentless lists, exact field replacement, and a three-child decomposition that corrects all native validation findings before a single synthetic approval. Final local suite: 513 tests discovered, 512 passed, one live Azure skipped. A real signed-in native worker reproduced decomposition against a disposable copy of the accepted DAY-002 Feature and specification. Three exact children were created after one synthetic selection, read back, and the inspector advanced to the next artifact repair before Story breakdown. The live user's original Feature and spec are unchanged. The screenshots also confirm that native choice controls rendered in Desktop; the long Markdown approval prompt remains a separate UX concern, not part of the parser fix.
+
+This is a local qualification candidate, not a published release.
+
+## DAY-002 follow-up: local 0.15.1-dev.2
+
+The Desktop retry passed decomposition and finished the first Story's plan and five Tasks. It stopped at the second Story's artifact repair because the read-only native worker invoked its own ABT `auto-fix-artifact` MCP tool, starting a redundant host-authorization request. The original problem was not a missing user approval.
+
+The child Codex thread now disables its own ABT orchestrator registration (verified on the actual thread's MCP inventory); the worker-mode MCP server also exposes no nested tools and rejects attempted self-calls. The native auto-fix worker uses the controller's supplied findings and returns a typed proposal or clarification, without performing another native critic/permission/persistence sequence. External host permission requests remain unapproved and report the server/tool name when known.
+
+A real signed-in worker resumed a disposable copy of the exact blocked trial. It returned the genuine product clarification through the parent, accepted a **synthetic test-only** answer, and the native coverage reconciliation kept both existing Stories. The subsequent real native worker finished the remaining Story: independent inspection returned `complete` with 14 work items, two plans and eleven Tasks. One Task selection was needed in that final run; all seven existing overdue-Story artifacts (Story, plan, five Tasks) retained identical hashes.
+
+The Desktop screenshots also exposed an oversized approval form. The actual two-Story split changed from 5,678 characters of proposed document text to an 866-character compact review of the exact items/scope/criteria. Full proposed documents remain available through optional paged review; returning to the same review never writes, changes the proposals, or implicitly approves a selection. Native renderer pixel-level improvement requires a fresh Desktop test.
+
+Final local suite: 517 tests discovered, 516 passed, one live Azure skipped; three adapter packaging checks passed. The worker boundary and optional review navigation regressions passed separately. This is a local qualification candidate, not a published release.
+
+## DAY-002: final Desktop qualification for 0.15.1
+
+The user resumed the original live fixture using the same source path after installing 0.15.1-dev.2. The actual Desktop refinement returned `complete`, with two native elicitation interactions during the final resume. Independent readback verified every one of the 14 work items with the native validator: one Feature, two Stories and eleven Tasks. The two plan selections contain five and six Tasks respectively, each ending in Staging, Review and Breakdown. All seven already completed overdue-Story artifacts retained their prior SHA-256 digests. A new native MCP connection invoked the completed source again and returned `complete` with zero decisions, no model execution, and identical hashes for every artifact.
+
+This closes the two observed DAY-002 regressions in the qualified local Codex path. The stable 0.15.1 candidate differs from the verified dev.2 build only in version metadata and the release record. Remote tracker writes and non-Codex controlled workers are not included in live qualification.

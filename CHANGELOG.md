@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-30
+
+### Fixed
+
+- Isolate native read-only workers from ABT's own MCP server and make worker-mode auto-fix use supplied validator findings rather than recursively requesting authorization. Genuine host authorization is never silently granted.
+- Keep native approval dialogs compact with exact work-item names and optional paged full-document review without another model turn or work-item write.
+- Read YAML block and inline sequences consistently in native Markdown frontmatter, preserving exact child and Task references. Replace entire metadata fields without leaving orphan sequence items.
+- Report the parsed and proposed child paths when their references differ, and aggregate native child validation findings before asking the worker to repair its proposal.
+- Clarify the native decomposition draft contract to prevent partial Story/Feature drafts without required spec links or canonical sections.
+
+### Qualification
+
+- Actual Desktop DAY-002 refinement completed on the local candidate: one Feature, two Stories, eleven Tasks and two implementation plans. Independent validation and completed MCP re-entry passed with all artifact hashes unchanged and zero decisions.
+- 516 tests passed, one live Azure test skipped, plus three adapter packaging tests. Both previously completed Story artifacts and approved work remained intact.
+
 ## [0.15.0] - 2026-12-30
 
 ### Added

@@ -5,7 +5,7 @@ description: >
 license: MIT
 ---
 
-**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow.
+**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. In this mode, the controller has already run native validation and supplies the exact findings or unresolved placeholder. Read the existing artifact and repair rules; return only a corrected proposal or a structured clarification. Do **not** call the ABT orchestrator MCP or CLI critic, run a nested decision gate, or save a validation report. The parent verifies the proposal and owns any necessary approval. For individual skill calls, continue with the normal interactive workflow.
 
 # auto-fix-artifact
 

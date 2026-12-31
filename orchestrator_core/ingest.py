@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,32 +50,68 @@ def _unquote(value: str) -> str:
     return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"') else text
 
 
+def _frontmatter_entries(block: str) -> tuple[tuple[str | None, tuple[str, ...]], ...]:
+    """Group flat YAML fields with their block continuation lines.
+
+    Preserve the original lines for targeted field replacement. In particular,
+    a YAML block sequence belongs to its key, not to an unrelated later key.
+    """
+    entries: list[tuple[str | None, tuple[str, ...]]] = []
+    for line in block.splitlines():
+        stripped = line.lstrip()
+        continuation = (line.startswith((" ", "\t")) or stripped.startswith(("- ", "#")) or not stripped)
+        if continuation and entries and entries[-1][0] is not None:
+            key, lines = entries[-1]
+            entries[-1] = (key, (*lines, line))
+        else:
+            key = line.partition(":")[0].strip() if ":" in line and not continuation else None
+            entries.append((key, (line,)))
+    return tuple(entries)
+
+
+def _parse_frontmatter_value(lines: tuple[str, ...]) -> Any:
+    value = lines[0].partition(":")[2].strip()
+    if not value and len(lines) > 1:
+        # YAML supports both indented and indentless flat block sequences.
+        # Keep path strings intact, including quoted scalars and colons.
+        items = tuple(line.strip()[2:].strip() for line in lines[1:] if line.strip().startswith("- "))
+        if items:
+            return [_unquote(item) for item in items]
+    if value.lower() in ("null", "~"):
+        return None
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        return [_unquote(v) for v in inner.split(",") if v.strip()] if inner else []
+    if value.isdigit():
+        return int(value)
+    try:
+        return float(value)
+    except ValueError:
+        return value.strip("\"'")
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     match = FRONTMATTER_RE.match(text)
     if not match:
         return {}, text
-    fm_block = match.group(1)
-    body = text[match.end() :]
-    frontmatter: dict[str, Any] = {}
-    for line in fm_block.splitlines():
-        if ":" not in line:
-            continue
-        key, _, value = line.partition(":")
-        key = key.strip()
-        value = value.strip()
-        if value.lower() in ("null", "~"):
-            frontmatter[key] = None
-        elif value.startswith("[") and value.endswith("]"):
-            inner = value[1:-1].strip()
-            frontmatter[key] = [_unquote(v) for v in inner.split(",") if v.strip()] if inner else []
-        elif value.isdigit():
-            frontmatter[key] = int(value)
-        else:
-            try:
-                frontmatter[key] = float(value)
-            except ValueError:
-                frontmatter[key] = value.strip("\"'")
-    return frontmatter, body
+    frontmatter = {key: _parse_frontmatter_value(lines)
+                   for key, lines in _frontmatter_entries(match.group(1)) if key is not None}
+    return frontmatter, text[match.end():]
+
+
+def replace_frontmatter_fields(text: str, updates: dict[str, Any]) -> str:
+    """Replace complete flat YAML fields, including any block list lines.
+
+    Unrelated fields keep their original spelling and ordering; the Markdown
+    body stays unchanged. The existing native writer uses JSON flow values.
+    """
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        raise ValueError("Artifact is missing its native frontmatter")
+    retained = tuple(line for key, lines in _frontmatter_entries(match.group(1)) for line in lines
+                     if key not in updates or not line.strip() or line.lstrip().startswith("#"))
+    entries = tuple(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in updates.items())
+    return "---\n" + "\n".join((*retained, *entries)) + "\n---\n\n" + text[match.end():]
 
 
 def extract_title(body: str, frontmatter: dict[str, Any]) -> str:
