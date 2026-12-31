@@ -12,14 +12,14 @@ p{margin:5px 0 10px}small,.muted{color:var(--subtle);font-size:12px}.badge{paddi
 .steps{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:13px 0}
 .step{color:var(--subtle);padding:4px 9px;border-radius:16px;font-size:13px}
 .step[aria-current=step]{border:1px solid var(--accent);background:var(--selected);color:inherit;font-weight:600}
-.layout{display:grid;grid-template-columns:minmax(170px,32%) minmax(0,1fr);min-height:390px;max-height:560px}
-nav{border-right:1px solid var(--line);padding:14px 10px 14px 0;overflow:auto}
+.layout{display:grid;grid-template-columns:minmax(170px,32%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:560px;overflow:hidden}
+nav{min-height:0;min-width:0;border-right:1px solid var(--line);padding:14px 10px 14px 0;overflow:auto}
 .tree-row{display:flex;align-items:center;gap:6px;margin:2px 0;border-radius:7px}
 .tree-row[aria-selected=true]{background:var(--selected)}
 .tree-row button{flex:1;text-align:left;border:0;background:transparent;color:inherit;padding:8px;min-width:0;overflow-wrap:anywhere;cursor:pointer}
 .tree-row .kind{display:block;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--subtle)}
 .tree-row .label{font-weight:550;font-size:13px}.tree-row input{margin-left:5px;accent-color:var(--accent)}
-article{min-width:0;overflow:auto;padding:14px 0 14px 18px;overflow-wrap:anywhere}
+article{min-height:0;min-width:0;overflow:auto;padding:14px 0 14px 18px;overflow-wrap:anywhere}
 #preview{max-width:68ch}#preview h1{font-size:18px;margin:13px 0 8px}#preview h2{font-size:16px;margin:13px 0 5px}#preview h3{font-size:14px;margin:10px 0 4px}#preview ul,#preview ol{margin:5px 0 9px;padding-left:20px}#preview li{margin:4px 0}
 #preview pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:6px;margin:12px 0;padding:10px;font:12px/1.5 ui-monospace,monospace}#preview .check{font-size:14px;line-height:1.5;margin:6px 0 6px 4px}.checkbox{display:inline-block;margin-right:7px}
 .child-result{margin:8px 0 8px 14px;border-left:1px solid var(--line);padding-left:10px}.child-result summary{cursor:pointer;font-weight:600}
@@ -30,7 +30,7 @@ button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 1
 #revision-wrap{display:flex;gap:6px;flex-wrap:wrap;align-items:center}#raw-toggle{margin-left:auto;font-size:12px;padding:4px 8px}
 #omission{font-size:12px;margin-right:auto}#omission input{accent-color:var(--accent)}
 [hidden]{display:none!important}
-@media(max-width:570px){.layout{grid-template-columns:1fr;max-height:none;min-height:0}nav{max-height:210px;border-right:0;border-bottom:1px solid var(--line);padding-right:0}article{padding:12px 0;max-height:350px}.count{margin-left:0}.actions .muted{flex-basis:100%}h1{font-size:17px}}
+@media(max-width:570px){.layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;height:auto}nav{max-height:210px;border-right:0;border-bottom:1px solid var(--line);padding-right:0}article{padding:12px 0;max-height:350px}.count{margin-left:0}.actions .muted{flex-basis:100%}h1{font-size:17px}}
 </style>
 </head>
 <body>
@@ -106,7 +106,7 @@ function tree(){
       row.append(check);
     }
     const button=mk("button");button.append(mk("span",doc.role?doc.type+" · "+doc.role:doc.type,"kind"),mk("span",doc.title,"label"));
-    button.title=doc.path;button.addEventListener("click",()=>{selected=doc.path;tree();preview();resize()});row.append(button);return row;
+    button.title=doc.path;button.addEventListener("click",()=>{selected=doc.path;tree();preview();$("document").scrollTop=0;resize()});row.append(button);return row;
   }));
 }
 function plainMarkdown(lines){
@@ -167,7 +167,7 @@ function show(data){
   raw=false;taskSelection=new Set(proposed.filter(selectable).map(d=>d.path));$("confirm").checked=false;
   $("hint").textContent=selectionMode()?"Review the saved plan and select Tasks.":"Review the exact proposed "+phase.toLowerCase()+".";
   $("approve").textContent=selectionMode()?"Approve selected Tasks":"Approve "+phase.toLowerCase();
-  status("Awaiting your decision. No proposed changes have been applied.");tree();preview();updateButtons();resize();
+  status("Awaiting your decision. No proposed changes have been applied.");tree();preview();$("document").scrollTop=0;updateButtons();resize();
 }
 async function decide(answer){
   if(busy||current?.status!=="review_required")return;busy=true;updateButtons();tree();status("Continuing native refinement…");
