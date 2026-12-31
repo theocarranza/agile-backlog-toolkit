@@ -504,6 +504,11 @@ class TestActualCodexInstall(unittest.TestCase):
             listing = json.loads(run(["codex", "mcp", "list", "--json"]))
             self.assertEqual([server["name"] for server in listing], ["agile-backlog-toolkit-orchestrator"])
             self.assertEqual(listing[0]["transport"]["env"]["CODEX_PROJECT_ROOT"], str(project))
+            self.assertEqual(listing[0]["transport"]["env"]["AGILE_NATIVE_HOST"], "codex")
+            self.assertTrue(Path(listing[0]["transport"]["env"]["AGILE_CODEX_EXECUTABLE"]).is_file())
+            runtime_root = marketplace / "plugins" / "agile-backlog-toolkit"
+            self.assertTrue((runtime_root / "orchestrator_core/native_worker.py").is_file())
+            self.assertTrue((runtime_root / "references/native-worker-contract.md").is_file())
             with (root / "app-server.stderr").open("w") as errors:
                 app = subprocess.Popen(["codex", "app-server"], cwd=project, env=env,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,

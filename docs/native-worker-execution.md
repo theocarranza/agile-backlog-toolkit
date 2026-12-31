@@ -1,0 +1,92 @@
+# Native refinement worker execution
+
+## Qualification basis
+
+The disposable Codex Desktop canary passed: one parent MCP tool call launched a separate signed-in Codex App Server, explicitly invoked one installed skill, verified its proposal, elicited a native user decision, resumed the same worker, and verified the selected result. The existing Desktop daemon proxy did not answer the initial handshake; the separate App Server is the proven transport. Claude is not yet qualified. Do not substitute a different host or a prompt-only handoff while claiming deterministic execution.
+
+## Design
+
+```text
+refine-backlog entry skill -> MCP refinement tool -> artifact inspector
+                                          | next native action
+                                          v
+                              exact skill worker (propose)
+                                          | typed proposal
+                              native contract verification
+                                          | substantive decision, once
+                              host-native MCP elicitation
+                                          | exact choice
+                              native local writer (persist)
+                                          | actual paths
+                              native inspector/read-back
+                                          | next / complete / failure
+```
+
+- Core: existing artifact inspector selects the next operation from actual documents. The existing ABT orchestrator owns dispatch and completion; a worker owns all native content authoring. No extra persistent workflow ledger, no second tracker, no domain decisions in UPF.
+- Host adapter: Codex App Server proper skill input + structured result, not a text-only prompt. App Server client is injected behind a host-independent worker interface. No credentials or API keys created by the plugin.
+- MCP interaction: one server-side operation, explicit host elicitation when a material decision is needed. Stop with an actionable failure if the client lacks elicitation support. Preserve approval of exact output references; do not approve a different scope or overwrite existing accepted items.
+- Proposal: read-only worker turns for generative proposals. Breakdown first produces a draft plan, which is saved according to the native plan contract and reread before the worker proposes Tasks. The same shared role validation applies to proposals and actual Task sets, so missing Breakdown cannot reach the choice.
+- Persistence: the read-only native worker produces exact Markdown bytes; a scoped native filesystem writer applies only those approved bytes, without another generative write turn. Restrict to the configured local artifacts and exact proposed scope. Verify actual results by rereading files and running the existing inspector/validator; an instructions-only or claimed completion result never advances a stage. On unchanged progress, failure, cancellation or conflict, give specific recovery action. Existing artifacts retain source, identity, relationships and accepted selection; re-inspection is read-only and recovery uses them.
+- Standalone skills remain usable in their existing hosts and providers. Native controlled refinement must not silently fall back to an instruction-only success for unsupported transports/destinations. Remote publication and unsupported host adapters require their own qualification before claiming supported behavior.
+
+## Verification
+
+1. Exact native skill invocation with structured response; negative instruction-only and malformed responses.
+2. Saved, covered, Story-linked plan precedes complete native Task proposal; invalid/missing operational role rejected before user interaction, no Task writes.
+3. One decision for each material scope; cancel and stale proposal do not persist. Verify actual readback and reject no progress.
+4. Idea and artifact entry through the actual controller with a scripted worker; include raw and enriched Story/Feature, partial/complete set, and negative paths.
+5. Test packaged MCP server with real Desktop installed build, then actual full Breakdown and refinement flow. Mock results do not qualify live model behavior. Qualify Claude independently before promising parity.
+
+## Cloud candidate qualification (2026-12-30)
+
+Baseline: ABT 0.14.0, commit `bd19e323d4283e422f821f4e511b175198629783`. Candidate branch: `feature/native-worker-execution`. No UPF, CWP, product application, live fixture, upstream release or external tracker changes.
+
+| Gate | Result |
+| --- | --- |
+| Desktop native skill and single-choice canary | Previously passed on actual signed-in Codex; one MCP operation, one native worker and verified result. |
+| Full cloud regression | 504 discovered: 503 passed, one live Azure test skipped. Three additional adapter packaging tests passed; static validation and Git diff check passed. |
+| Native controller scenarios | Passed with scripted native skill outputs: idea, raw/refined Story and Feature, Epic, partial/complete, lost response, exact selections, omissions, cancellation, stale/out-of-scope or invalid proposals. |
+| Missing Breakdown recurrence | First proposal rejected before user interaction; repair requested from its native worker; repaired proposal selected once; no premature Task writes. Bounded unrepaired failure remains actionable. |
+| MCP/App Server wire | Passed against a deterministic fake host executable: actual JSON-RPC exchange, exact skill path and structured schema, same worker thread, native form request, stale response ignored, approval and decline outcomes, unsupported protocol/capability rejected before model dispatch. Not a live model or renderer test. |
+| Native installer and package | Installer integration verifies a single native MCP registration, exact worker executable configuration, installed skill discovery, and worker/contract resources. Package smoke verifies runtime resources. |
+| Cloud live model | Blocked before initialization: the signed-in cloud Codex 0.172.0-alpha.2 could not open its native SQLite state database under the restricted home. A new isolated writable Codex home is not signed in. No model result or native form interaction was obtained. |
+| Desktop native multi-select, complete packaged live model flow, Claude and remote providers | Not yet qualified. These are release gates, not implicit passes. |
+
+The next live qualification must run from a freshly installed candidate using a signed-in desktop with native MCP 2025-11-25 form support. Start with an enriched Story and check that all default roles are presented in one native selection, then exercise idea and draft entry. Test the real model's artifacts and the multi-select UI, not merely the transport. No release should be represented as qualified from the scripted tests alone.
+
+## Installed-host qualification for 0.15.0 (2026-12-30)
+
+The cloud candidate was transferred intact to the signed-in local Codex host. Qualification used isolated fresh projects and installer homes; the original live fixture, its installed plugins and product code were not changed. Actual Codex 0.179.0 App Server workers generated the Markdown; a disposable synthetic MCP client answered only the fixture's approvals.
+
+| Entry or recovery case | Outcome | Work items | Plans | Material decisions in passing run |
+| --- | --- | ---: | ---: | ---: |
+| Inline idea | Complete | 6 | 1 | 2 |
+| Backlog Markdown idea | Complete | 6 | 1 | 2 |
+| Raw Story | Complete | 6 | 1 | 2 |
+| Refined Story | Complete | 6 | 1 | 1 |
+| Raw Feature | Complete | 7 | 1 | 3 |
+| Refined Feature (coverage recovery) | Complete | 7 | 1 | 1 |
+| Refined Epic | Complete | 9 | 1 | 3 |
+| Partial Tasks | Complete | 5 | 1 | 0 |
+| Coverage gap | Complete | 5 | 1 | 0 |
+| Already complete | Complete | 5 | 1 | 0 |
+
+Every passing entry returned `complete` on separate inspection; a second invocation returned `complete` with zero choices and identical artifact hashes.
+
+The live trials found three issues that mocks had not exercised:
+
+1. A genuine native Task proposal omitted `provider`. The proposal was rejected before selection or persistence; the worker contract now states the exact required native fields and bounded correction returns the specific validation failure.
+2. A genuine child Feature used partially enriched headings that failed the native validator; a separate Feature coverage repair omitted its unchanged parent. The controller now retries the actual validation failure before approval and permits coverage-only edits to already selected children without rewriting the parent. Both exact fixtures recovered.
+3. Codex advertises its modern discovery/form capability but falls back to the MCP 2025-06-18 initialize handshake. The typed form adapter now recognizes the observed modern discovery and extension declarations; clients without modern form capability remain blocked. The titled multi-select items conform to the native typed schema.
+
+Final desktop regression: 509 tests discovered (508 passed, one live Azure test skipped); three adapter packaging tests passed; static validation passed. The optional repeatable actual-host diagnostic is `python3.12 test/qualify_native_mcp.py --work-dir <new-directory>`. It is explicitly not a visual Desktop renderer test and is not run by default in CI.
+
+The controlled local Codex journey is the qualified release scope. Standalone skills remain available for other hosts and providers. Claude and remote tracker writes are not claimed as live-qualified.
+
+### Actual native host form round trip
+
+A separate signed-in Codex 0.179.0 App Server **parent** invoked the installed ABT MCP tool once, launching the actual native worker. The host emitted one typed `mcpServer/elicitation/request` with the full Task multi-select schema. The disposable test client selected four exact Task paths (not the “all” alias). The native MCP call and the parent turn both completed; independent inspection returned `complete`. The implementation plan recorded exactly those four selected paths in order, with delivery, Staging, Review and Breakdown roles. No Tasks existed before that form response.
+
+This verifies the actual host form request, response and end-to-end artifacts, not a visual click test in the Desktop renderer. The earlier Desktop single-choice canary was manually clicked. No claim is made that the multi-select renderer was visually inspected.
+
+Evidence parent: `01a2c9a4-975b-7870-ae7f-d9cdd47c1ea7`. The reproducible live diagnostic and saved per-case readback records are separate from ordinary CI.

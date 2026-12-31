@@ -1,0 +1,319 @@
+"""Exercise the real dispatcher, including proposal/decision order, with a scripted worker."""
+from pathlib import Path
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from orchestrator_core.native_refinement import NativeRefinement
+from orchestrator_core.native_worker import decode_result, WorkerFailure
+from orchestrator_core.engine import OrchestratorEngine
+from orchestrator_core.mcp_server import process_message
+from orchestrator_core.ingest import ingest_file, parse_frontmatter
+from test_refinement_driver import (
+    Fixture, IDEA, STORY, FEATURE, EPIC, PLAN, TASKS, ROLES, TICKETS
+)
+
+
+def result(writes, *, summary="Native proposal", changed=False):
+    return {"status":"proposal","summary":summary,"writes":writes,
+            "question":"","options":[],"scope_changed":changed}
+
+
+def output(fixture, paths):
+    return [{"path":p,"content":(fixture.root/p).read_text()} for p in paths]
+
+
+class ScriptWorker:
+    def __init__(self, fixture, *, omit_breakdown=False, empty=False):
+        self.fixture=fixture
+        self.omit_breakdown=omit_breakdown
+        self.empty=empty
+        self.events=[]
+
+    def propose(self, skill, inputs, phase, feedback=None):
+        self.events.append((skill,phase))
+        with tempfile.TemporaryDirectory() as tmp:
+            draft=Fixture(Path(tmp))
+            live=self.fixture
+            if self.empty:
+                return result([])
+            if skill=="generate-work-item":
+                draft.story(raw=True, source_ref=inputs["source_ref"],source_digest=inputs["source_digest"])
+                spec="AI_Codex/Specs/task-counts-spec.md"
+                draft.write(spec,"# Specification\nShow active and completed counts.")
+                return result(output(draft,[STORY,spec]))
+            if skill=="enrich-work-item":
+                source=inputs.get("source")
+                if source==STORY:
+                    old=ingest_file(live.root/STORY)
+                    draft.story(parent=old.parent_id, source_ref=old.frontmatter.get("source_ref"),
+                                source_digest=old.frontmatter.get("source_digest"))
+                elif source==FEATURE:
+                    old=ingest_file(live.root/FEATURE)
+                    draft.feature(parent=old.parent_id,children=old.frontmatter.get("child_refs"))
+                elif source in TASKS:
+                    draft.task(source,enriched=True)
+                    original=ingest_file(live.root/source)
+                    p=draft.root/source
+                    p.write_text(p.read_text().replace("effort_hours: 1",f"effort_hours: {original.effort_hours:g}"))
+                else:
+                    raise AssertionError(inputs)
+                return result(output(draft,[source]))
+            if skill=="decompose-backlog":
+                if inputs["parent"]==EPIC:
+                    draft.epic(children=[FEATURE]);draft.feature(parent=EPIC)
+                    return result(output(draft,[EPIC,FEATURE]))
+                old=ingest_file(live.root/FEATURE)
+                draft.feature(children=[STORY],parent=old.parent_id)
+                draft.story(parent=FEATURE)
+                return result(output(draft,[FEATURE,STORY]))
+            if skill=="generate-breakdown-work-items":
+                if phase=="plan":
+                    draft.plan(selected=None)
+                    return result(output(draft,[PLAN]))
+                # The worker is not allowed to present a Task proposal before the actual plan exists.
+                assert (live.root/PLAN).is_file()
+                assert not any((live.root/p).exists() for p in TASKS) or inputs.get("existing_tasks")
+                paths=inputs.get("missing_tasks") or list(TASKS)
+                if self.omit_breakdown:
+                    paths=[p for p in paths if p!=TASKS[-1]]
+                for p in paths:
+                    draft.task(p)
+                return result(output(draft,paths))
+            raise AssertionError(skill)
+
+
+class TestNativeRefinement(unittest.TestCase):
+    def scenario(self, setup, source=STORY, kind="path"):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));setup(fixture)
+            worker=ScriptWorker(fixture)
+            decisions=[]
+            def ask(message,schema):
+                decisions.append(message)
+                if "selection" in schema["properties"]:
+                    self.assertTrue((fixture.root/PLAN).is_file())
+                    self.assertFalse((fixture.root/TASKS[-1]).exists())
+                    self.assertIn("Breakdown",message)
+                    return {"selection":["all"]}
+                return {"decision":"approve"}
+            controller=NativeRefinement(fixture.root,worker,ask)
+            value=controller.run(source,source_kind=kind)
+            self.assertEqual(value["status"],"complete",value)
+            self.assertEqual(set(value["work_items"])-{FEATURE,EPIC},{STORY,*TASKS})
+            self.assertEqual(value["plans"],[PLAN])
+            before=fixture.snapshot()
+            seen=len(worker.events)
+            self.assertEqual(controller.run(source,source_kind=kind)["status"],"complete")
+            self.assertEqual(fixture.snapshot(),before)
+            self.assertEqual(len(worker.events),seen)
+            return worker.events,decisions
+
+    def test_idea_with_one_root_and_task_decision(self):
+        events,decisions=self.scenario(lambda f:None,IDEA,"idea")
+        self.assertEqual(len(decisions),2)
+        self.assertEqual(events[:4],[("generate-work-item","propose"),("enrich-work-item","propose"),
+                                       ("generate-breakdown-work-items","plan"),("generate-breakdown-work-items","propose")])
+
+    def test_raw_story_and_enriched_story(self):
+        raw,_=self.scenario(lambda f:f.story(raw=True))
+        refined,_=self.scenario(lambda f:f.story())
+        self.assertEqual(raw[0],("enrich-work-item","propose"))
+        self.assertEqual(refined[0],("generate-breakdown-work-items","plan"))
+
+    def test_raw_and_enriched_feature(self):
+        raw,_=self.scenario(lambda f:f.feature(raw=True),FEATURE)
+        refined,_=self.scenario(lambda f:f.feature(),FEATURE)
+        self.assertEqual(raw[0][0],"enrich-work-item")
+        self.assertEqual(refined[0][0],"decompose-backlog")
+
+    def test_epic(self):
+        events,_=self.scenario(lambda f:f.epic(),EPIC)
+        self.assertEqual([a for a,b in events[:2]],["decompose-backlog","decompose-backlog"])
+
+    def test_recovery_does_not_repeat_task_selection(self):
+        def setup(f):
+            f.story();f.plan()
+            for path in TASKS[:-1]:
+                f.task(path,enriched=True)
+        events,decisions=self.scenario(setup)
+        self.assertEqual(decisions,[])
+        self.assertEqual(events,[("generate-breakdown-work-items","propose"),("enrich-work-item","propose")])
+
+    def test_missing_breakdown_rejected_before_user_sees_proposal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            w=ScriptWorker(f,omit_breakdown=True)
+            def ask(*_): self.fail("Incomplete proposal reached the user")
+            r=NativeRefinement(f.root,w,ask).run(STORY)
+            self.assertEqual(r["status"],"blocked",r)
+            self.assertIn("operational Tasks",r["reason"])
+            self.assertTrue((f.root/PLAN).is_file())
+            self.assertFalse(any((f.root/task).exists() for task in TASKS))
+
+    def test_worker_repairs_missing_role_before_first_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            class RepairWorker(ScriptWorker):
+                def propose(self,skill,inputs,phase,feedback=None):
+                    if feedback and feedback.get("repair"):
+                        self.omit_breakdown=False
+                    return super().propose(skill,inputs,phase,feedback)
+            w=RepairWorker(f,omit_breakdown=True)
+            calls=[]
+            def ask(message,schema):
+                calls.append(message)
+                self.assertIn("Breakdown",message)
+                self.assertFalse(any((f.root/task).exists() for task in TASKS))
+                return {"selection":["all"]}
+            r=NativeRefinement(f.root,w,ask).run(STORY)
+            self.assertEqual(r["status"],"complete",r)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(w.events.count(("generate-breakdown-work-items","propose")),2)
+
+    def test_worker_repairs_missing_provider_before_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.story()
+            class MissingProviderWorker(ScriptWorker):
+                def propose(self, skill, inputs, phase, feedback=None):
+                    proposal=super().propose(skill,inputs,phase,feedback)
+                    if skill=="generate-breakdown-work-items" and phase=="propose" and not feedback:
+                        proposal["writes"][0]["content"]=proposal["writes"][0]["content"].replace('provider: "local"\n',"")
+                    if feedback:
+                        assert "provider" in feedback["repair"]
+                    return proposal
+            worker=MissingProviderWorker(fixture)
+            decisions=[]
+            def ask(message,schema):
+                assert not any((fixture.root/task).exists() for task in TASKS)
+                decisions.append(message)
+                return {"selection":["all"]}
+            outcome=NativeRefinement(fixture.root,worker,ask).run(STORY)
+            self.assertEqual(outcome["status"],"complete",outcome)
+            self.assertEqual(len(decisions),1)
+            self.assertEqual(worker.events.count(("generate-breakdown-work-items","propose")),2)
+
+    def test_decomposition_validation_repaired_before_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.epic()
+            class WrongFeatureWorker(ScriptWorker):
+                def propose(self,skill,inputs,phase,feedback=None):
+                    proposal=super().propose(skill,inputs,phase,feedback)
+                    if skill=="decompose-backlog" and not feedback:
+                        for item in proposal["writes"]:
+                            if item["path"]==FEATURE:
+                                item["content"]=item["content"].replace("✅ Success Criteria","✅ Acceptance Criteria")
+                    return proposal
+            worker=WrongFeatureWorker(fixture)
+            approvals=[]
+            controller=NativeRefinement(fixture.root,worker,lambda m,s: approvals.append(m) or {"decision":"approve"})
+            controller.artifacts=fixture.root/"AI_Codex"
+            controller._ordinary("decompose-backlog",{"parent":EPIC,"expected_child_type":"Feature","existing_children":[]})
+            self.assertEqual(len(worker.events),2)
+            self.assertEqual(len(approvals),1)
+            self.assertTrue((fixture.root/FEATURE).exists())
+
+    def test_coverage_only_child_repair_preserves_parent_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.feature(children=[STORY]);fixture.story(parent=FEATURE)
+            parent_before=(fixture.root/FEATURE).read_bytes()
+            class CoverageWorker(ScriptWorker):
+                def propose(self,skill,inputs,phase,feedback=None):
+                    original=(fixture.root/STORY).read_text()
+                    return result([{"path":STORY,"content":original.replace("## 🔧 Technical Notes","- [ ] Both totals stay accurate.\n\n## 🔧 Technical Notes")}])
+            controller=NativeRefinement(fixture.root,CoverageWorker(fixture),lambda *_: self.fail("No repeated approval"))
+            controller.artifacts=fixture.root/"AI_Codex"
+            controller._ordinary("decompose-backlog",{"parent":FEATURE,"expected_child_type":"User Story",
+                "existing_children":[STORY],"missing_criteria":["Both totals stay accurate."],"preserve_path":True})
+            self.assertEqual((fixture.root/FEATURE).read_bytes(),parent_before)
+            self.assertIn("Both totals stay accurate.",(fixture.root/STORY).read_text())
+
+    def test_cancel_never_writes_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            r=NativeRefinement(f.root,ScriptWorker(f),lambda *_:None).run(STORY)
+            self.assertEqual(r["status"],"cancelled",r)
+            self.assertFalse(any((f.root/task).exists() for task in TASKS))
+
+    def test_stale_plan_rejects_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            def ask(*_):
+                with (f.root/PLAN).open("a") as p:p.write("\nNew change while waiting.\n")
+                return {"selection":["all"]}
+            r=NativeRefinement(f.root,ScriptWorker(f),ask).run(STORY)
+            self.assertEqual(r["status"],"blocked",r)
+            self.assertIn("changed while selection",r["reason"])
+            self.assertFalse(any((f.root/task).exists() for task in TASKS))
+
+    def test_empty_worker_is_failure_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            r=NativeRefinement(f.root,ScriptWorker(f,empty=True),lambda *_:self.fail("Unexpected approval")).run(STORY)
+            self.assertEqual(r["status"],"blocked",r)
+            self.assertFalse((f.root/PLAN).exists())
+
+    def test_tool_is_unique_and_instruction_output_is_not_successful_execution(self):
+        repo=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp))
+            engine=OrchestratorEngine(repo/"skills",project_root=f.root,state_dir=f.root/"state",quiet=True)
+            listed=json.loads(process_message(json.dumps({"id":1,"method":"tools/list"}),engine))
+            names=[x["name"] for x in listed["result"]["tools"]]
+            self.assertEqual(names.count("refine-backlog"),1)
+            raw=engine.run_tool_call("generate-work-item",{"source":IDEA})
+            self.assertEqual(json.loads(raw.to_mcp_content()[0]["text"])["status"],"instructions")
+
+    def test_subset_requires_explicit_omission_and_persists_exact_roles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            selected=[TASKS[0],TASKS[2],TASKS[3]]
+            def reject_omission(*_): return {"selection":selected}
+            r=NativeRefinement(f.root,ScriptWorker(f),reject_omission).run(STORY)
+            self.assertEqual(r["status"],"blocked",r)
+            self.assertFalse(any((f.root/task).exists() for task in TASKS))
+            def select(*args):
+                schema=args[1]
+                self.assertEqual(schema["properties"]["selection"]["type"],"array")
+                return {"selection":selected,"confirm_omissions":True}
+            r=NativeRefinement(f.root,ScriptWorker(f),select).run(STORY)
+            self.assertEqual(r["status"],"complete",r)
+            meta,_=parse_frontmatter((f.root/PLAN).read_text())
+            self.assertEqual(meta["task_refs"],selected)
+            self.assertEqual(meta["task_roles"],["delivery","review","breakdown"])
+            self.assertEqual(meta["excluded_task_roles"],["staging"])
+            self.assertFalse((f.root/TASKS[1]).exists())
+            self.assertEqual(set(r["work_items"]),{STORY,*selected})
+
+    def test_invalid_or_late_selection_cannot_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            for invalid in ({"selection":["all",TASKS[0]]},{"selection":["unexpected-task"]},
+                            {"selection":[TASKS[0],TASKS[0]]}, {"selection":["other"],"other":""}):
+                r=NativeRefinement(f.root,ScriptWorker(f),lambda *_:invalid).run(STORY)
+                self.assertEqual(r["status"],"blocked",r)
+                self.assertFalse(any((f.root/task).exists() for task in TASKS))
+
+    def test_lost_final_response_reinspect_does_not_write_or_ask_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            w=ScriptWorker(f)
+            r=NativeRefinement(f.root,w,lambda *_:{"selection":["all"]}).run(STORY)
+            self.assertEqual(r["status"],"complete",r)
+            before=f.snapshot()
+            retry=ScriptWorker(f)
+            r=NativeRefinement(f.root,retry,lambda *_:self.fail("Repeated accepted decision")).run(STORY)
+            self.assertEqual(r["status"],"complete",r)
+            self.assertFalse(retry.events)
+            self.assertEqual(f.snapshot(),before)
+
+    def test_invalid_structured_result_is_rejected(self):
+        for value in ("instructions","{}",'{"status":"completed"}'):
+            with self.assertRaises(WorkerFailure): decode_result(value)
+        with self.assertRaises(WorkerFailure):
+            decode_result(json.dumps({**result([]),"status":"blocked","writes":[{"path":"x","content":"y"}]}))
+
+
+if __name__=="__main__":
+    unittest.main()

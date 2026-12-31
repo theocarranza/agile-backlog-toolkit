@@ -133,6 +133,9 @@ def validate_source_package(source_root: Path) -> tuple[str, ...]:
         proot / "skills/refine-backlog/SKILL.md",
         proot / "skills/refine-backlog/manifest.json",
         proot / "orchestrator_core" / "__init__.py",
+        proot / "orchestrator_core" / "native_worker.py",
+        proot / "orchestrator_core" / "native_refinement.py",
+        proot / "references" / "native-worker-contract.md",
         proot / "bin/agile-backlog-toolkit",
     )
     errors = tuple(f"missing package resource: {path}" for path in required if not path.exists())
@@ -749,7 +752,15 @@ def wire_project_mcp(
     if "codex" in targets:
         # The canonical plugin and project server share a name; Codex uses the
         # trusted project binding when available, with one visible server.
-        bindings[".codex/config.toml"] = wire_codex_mcp(project_dir / ".codex/config.toml", claude_servers, previous_provider, record_for(".codex/config.toml"))
+        native = claude_servers[MCP_ORCHESTRATOR]
+        codex_executable = shutil.which("codex")
+        codex_servers = {**claude_servers, MCP_ORCHESTRATOR: {
+            **native,
+            "tool_timeout_sec": 1800,
+            "env": {**native["env"], "AGILE_NATIVE_HOST": "codex",
+                    **({"AGILE_CODEX_EXECUTABLE": str(Path(codex_executable).absolute())} if codex_executable else {})},
+        }}
+        bindings[".codex/config.toml"] = wire_codex_mcp(project_dir / ".codex/config.toml", codex_servers, previous_provider, record_for(".codex/config.toml"))
         print("    ✓ native Codex project MCP (one orchestrator, selected providers)")
     elif "codex" in previous_hosts and (project_dir / ".codex/config.toml").is_file():
         bindings[".codex/config.toml"] = wire_codex_mcp(project_dir / ".codex/config.toml", {}, previous_provider, record_for(".codex/config.toml"))

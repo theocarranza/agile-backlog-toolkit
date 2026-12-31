@@ -66,7 +66,7 @@ $agile-backlog-toolkit:refine-backlog backlog/DAY-001-task-counts.md
 
 Or ask in natural language: **“Use refine-backlog on this idea: show both active and completed task counts.”**
 
-In another supported host, select the installed `refine-backlog` skill (or name it in your request). Host-specific skill-picker syntax may differ.
+The controlled full refinement flow currently requires the Codex host, signed-in Codex CLI, native MCP form capability, and the local artifact destination. Other installed hosts and remote providers can use the individual native skills; controlled execution must report unsupported capabilities instead of claiming completion. See [native worker execution](docs/native-worker-execution.md).
 
 ### Example: show both task counts
 

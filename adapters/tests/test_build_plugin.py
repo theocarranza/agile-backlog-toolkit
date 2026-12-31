@@ -58,6 +58,9 @@ class BuildPluginTests(unittest.TestCase):
             for name in REQUIRED_SKILLS:
                 self.assertTrue((plugin / "skills" / name / "SKILL.md").is_file())
             self.assertTrue((plugin / "orchestrator_core" / "__init__.py").is_file())
+            self.assertTrue((plugin / "orchestrator_core" / "native_worker.py").is_file())
+            self.assertTrue((plugin / "orchestrator_core" / "native_refinement.py").is_file())
+            self.assertTrue((plugin / "references" / "native-worker-contract.md").is_file())
             self.assertTrue((plugin / "common" / "artifact-schema.json").is_file())
             self.assertTrue((plugin / "references" / "decomposition-rules.md").is_file())
             self.assertTrue((plugin / "bin" / "agile-backlog-toolkit").is_file())

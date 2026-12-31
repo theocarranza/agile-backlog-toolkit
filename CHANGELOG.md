@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+### Added
+
+- Execute controlled local backlog refinement from one native MCP call with a signed-in Codex App Server. ABT dispatches exact native skills, validates their structured proposals and persists approved Markdown bytes.
+- Present exact Task choices with native MCP forms, including multi-select, and retain the selected Task references and roles in the existing implementation plan.
+- Recover malformed native proposals before presenting them for approval. Preserve already approved child identities, parent content and recorded selections during in-place recovery.
+
+### Changed
+
+- Controlled `refine-backlog` is currently qualified for Codex and local Markdown artifacts. Other hosts and remote providers retain individual native skills; the controlled driver reports unsupported capabilities instead of silently improvising a second execution path.
+- Require native form capability for interactive refinement; completed artifacts can be inspected or reopened without a model turn or new approval.
+
+### Fixed
+
+- Reject missing provider metadata and missing, duplicated or incorrectly ordered operational Tasks before selection. Request bounded correction from the native worker.
+- Recognize the modern Codex discovery/form capability when the client uses the older initialize protocol.
+- Verify exactly the accepted artifact bytes and read back completion. Invalid, stale or cancelled responses never authorize Task writes.
+
+### Qualification
+
+- Ten installed Codex local refinement entry and recovery cases passed with actual model-generated artifacts; complete re-entry made no writes and requested no decisions. One actual Codex parent MCP call completed with a typed native Task multi-select response and verified exact Task paths.
+- 508 regression tests passed (one live Azure test skipped), three adapter packaging tests passed, and the native installer and static checks passed.
+
 ## [0.14.0] - 2026-12-30
 
 ### Added

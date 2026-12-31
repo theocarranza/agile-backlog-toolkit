@@ -5,6 +5,8 @@ description: >
 license: MIT
 ---
 
+**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow.
+
 # Generate Work Item
 
 Conductor for turning a title + description into a **raw** spec, local draft, and (on approval)

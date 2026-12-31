@@ -1,15 +1,48 @@
 {
   "name": "refine-backlog",
-  "description": "Drive native Agile refinement from an idea or existing artifact through enriched, validated work items without duplicate artifacts or a separate workflow checkpoint.",
+  "description": "Execute native local refinement through actual skill workers and native elicitation; verify artifact results. Never implement product code.",
   "input_schema": {
     "type": "object",
     "properties": {
-      "source": {"type": "string", "description": "Idea, design, or exact existing work-item reference"},
-      "destination": {"type": "string", "description": "Selected destination (default project configuration)"}
+      "source": {
+        "type": "string",
+        "description": "Idea, design, or exact existing work-item reference"
+      },
+      "destination": {
+        "type": "string",
+        "description": "Selected destination (default project configuration)"
+      },
+      "source_kind": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "idea",
+          "path"
+        ],
+        "default": "auto"
+      },
+      "language": {
+        "type": "string",
+        "description": "Optional artifact language; otherwise follow source locale"
+      }
     },
-    "required": ["source"]
+    "required": [
+      "source"
+    ]
   },
   "output_signature": {
-    "required": ["work_items", "plans", "validation", "unresolved"]
+    "required": [
+      "status"
+    ],
+    "complete": [
+      "root",
+      "work_items",
+      "plans",
+      "validated"
+    ],
+    "blocked": [
+      "reason",
+      "recovery"
+    ]
   }
 }
