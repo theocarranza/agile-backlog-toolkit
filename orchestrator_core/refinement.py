@@ -39,8 +39,18 @@ def complete_task_roles(roles: tuple[str, ...], excluded: frozenset[str] = froze
             and (frozenset(DEFAULT_TASK_ROLES) - excluded).issubset(roles)
             and not excluded.intersection(roles)
             and all(roles.count(role) <= 1 for role in DEFAULT_TASK_ROLES))
-PLACEHOLDER = re.compile(r"(?i)(?:@TODO\b|\bTBD\b|\bto be defined\b|\ba definir\b|\{\{[^}]+\}\})")
 ITEM_REFERENCE = re.compile(r"^(?:#?\d+|[A-Za-z][A-Za-z0-9_-]*-\d+)$")
+TEMPLATE_PLACEHOLDER = re.compile(r"\{\{[^}]+\}\}")
+META_PLACEHOLDER = re.compile(r"(?i)\b(?:TBD|to be defined|a definir)\b")
+EMPTY_TODO = re.compile(r"(?i)^\s*(?:[-*]\s*)?(?:\[[ x]\]\s*)?@TODO\s*[:.]?\s*$")
+
+
+def has_unfilled_content(body: str) -> bool:
+    """An annotated open decision is valid backlog content, not a template gap."""
+    return bool(TEMPLATE_PLACEHOLDER.search(body) or any(
+        EMPTY_TODO.fullmatch(line) or ("@TODO" not in line.upper() and META_PLACEHOLDER.search(line))
+        for line in body.splitlines()
+    ))
 
 
 @dataclass(frozen=True)
@@ -156,10 +166,6 @@ def _current_body(node: Ticket) -> str:
                     node.record.body, maxsplit=1)[0]
 
 
-def _unresolved(node: Ticket) -> bool:
-    return bool(PLACEHOLDER.search(_current_body(node)))
-
-
 def _text(value: str) -> str:
     return " ".join(value.replace("**", "").split()).casefold()
 
@@ -218,10 +224,11 @@ def _enrich_or_validate(backlog: Backlog, node: Ticket) -> dict[str, Any] | None
                      source=backlog.ref(node.path), work_item_type=node.record.type.lower().replace(" ", "-"),
                      parent=node.record.parent_id, preserve_path=True)
     failures = tuple(check for check in _validation(backlog, node) if check["result"] == "FAIL")
-    if failures or _unresolved(node):
-        return _next("auto-fix-artifact", "The enriched artifact has unfinished or invalid content",
+    unfilled = has_unfilled_content(_current_body(node))
+    if failures or unfilled:
+        return _next("auto-fix-artifact", "The enriched artifact has unfilled template content or native validation failures",
                      file_path=backlog.ref(node.path), findings=list(failures), preserve_path=True,
-                     unresolved_placeholder=_unresolved(node))
+                     unresolved_placeholder=unfilled)
     return None
 
 
@@ -272,7 +279,7 @@ def _inspect_story(backlog: Backlog, story: Ticket, children: tuple[Ticket, ...]
             return _blocked("Story has Tasks but no linked implementation plan",
                             "Locate or recover the exact plan linked by the Tasks before continuing.", **base)
         return _next("generate-breakdown-work-items", "Story has no implementation plan or Tasks", **base)
-    if not plan.body.strip() or PLACEHOLDER.search(plan.body):
+    if not plan.body.strip() or has_unfilled_content(plan.body):
         return _next("generate-breakdown-work-items", "Reconcile the existing incomplete plan, not a replacement", **base)
     missing_criteria = _missing_criteria(story, plan.body)
     if missing_criteria:

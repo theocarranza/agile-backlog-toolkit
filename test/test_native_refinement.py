@@ -116,6 +116,50 @@ class TestNativeRefinement(unittest.TestCase):
         self.assertEqual(events[:4],[("generate-work-item","propose"),("enrich-work-item","propose"),
                                        ("generate-breakdown-work-items","plan"),("generate-breakdown-work-items","propose")])
 
+    def test_worker_clarification_is_retried_without_user_interview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Fixture(Path(tmp))
+            class ClarifyingWorker(ScriptWorker):
+                def propose(self, skill, inputs, phase, feedback=None):
+                    if skill == "generate-work-item" and not feedback:
+                        return {"status":"clarification", "summary":"Open design", "writes":[],
+                                "question":"What format should the totals use?", "options":["A","B"],
+                                "scope_changed":False}
+                    if skill == "generate-work-item":
+                        assert "Preserve the unresolved decision" in feedback["repair"]
+                        proposal = super().propose(skill,inputs,phase,feedback)
+                        for item in proposal["writes"]:
+                            if item["path"].endswith("-spec.md"):
+                                item["content"] += "\n@TODO (product/design): What format should the totals use?\n"
+                        return proposal
+                    return super().propose(skill,inputs,phase,feedback)
+            questions = []
+            def ask(message,schema):
+                fields = schema["properties"]
+                questions.append(tuple(fields))
+                self.assertNotIn("answer",fields)
+                return {"selection":["all"]} if "selection" in fields else {"decision":"approve"}
+            controller = NativeRefinement(fixture.root,ClarifyingWorker(fixture),ask)
+            outcome=controller.run(IDEA,source_kind="idea")
+            self.assertEqual(outcome["status"],"complete",outcome)
+            self.assertEqual([fields[0] for fields in questions],["decision","selection"])
+            self.assertIn("@TODO (product/design)",(fixture.root/"AI_Codex/Specs/task-counts-spec.md").read_text())
+
+    def test_repeated_clarification_fails_without_asking_or_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp))
+            class ClarifyingWorker:
+                def propose(self,*args,**kwargs):
+                    return {"status":"clarification","summary":"Open design","writes":[],
+                            "question":"Which display format?","options":[],"scope_changed":False}
+            before=fixture.snapshot()
+            def unexpected(*args):
+                self.fail("User must not receive a product interview")
+            outcome=NativeRefinement(fixture.root,ClarifyingWorker(),unexpected).run(IDEA,source_kind="idea")
+            self.assertEqual(outcome["status"],"blocked")
+            self.assertIn("Which display format?",outcome["reason"])
+            self.assertEqual(before,fixture.snapshot())
+
     def test_raw_story_and_enriched_story(self):
         raw,_=self.scenario(lambda f:f.story(raw=True))
         refined,_=self.scenario(lambda f:f.story())

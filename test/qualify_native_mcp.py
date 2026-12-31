@@ -21,7 +21,7 @@ import tomllib
 from qualify_refinement import ROOT, CASES, prepare, work_snapshot
 from test_refinement_driver import Fixture, IDEA
 
-ENTRIES = (*CASES, "inline-idea")
+ENTRIES = (*CASES, "inline-idea", "open-decisions")
 
 
 def choose(properties: dict, message: str) -> dict:
@@ -31,9 +31,7 @@ def choose(properties: dict, message: str) -> dict:
     if "decision" in properties:
         return {"decision": "approve"}
     if "answer" in properties:
-        options = properties["answer"].get("enum", [])
-        return {"answer": options[0] if options else
-                "For this disposable fixture, count the full task list. Update both totals when a task changes status in either direction. No new accounts or storage."}
+        raise RuntimeError("Unexpected product or technical clarification")
     raise RuntimeError("Unexpected native question schema")
 
 
@@ -44,6 +42,11 @@ def qualify(workspace: Path, case: str, timeout: int) -> dict:
         project.mkdir()
         Fixture(project)
         source = IDEA + " Include the full task list and update totals on status change."
+    elif case == "open-decisions":
+        project.mkdir()
+        fixture = Fixture(project)
+        source = "idea.md"
+        fixture.write(source, "# Story: Manage a task due date\n\nAdd, edit and clear an optional due date. Tasks without due dates continue to work.\n\n## Acceptance criteria\n- [ ] Users can add, edit and clear an optional due date.\n- [ ] Existing tasks without a due date remain usable.\n\n## Open decisions\n- @TODO (product/design): Choose the date display format.\n- @TODO (implementation planning): Choose the date storage representation.\n")
     else:
         source = prepare(project, case)
     home = evidence / "home"
@@ -119,6 +122,16 @@ def qualify(workspace: Path, case: str, timeout: int) -> dict:
                 repeated, repeated_decisions = call(4, "refine-backlog", args)
                 record["reentry"] = repeated
                 record["reentry_decisions"] = repeated_decisions
+                if case == "open-decisions":
+                    pending = ("Choose the date display format", "Choose the date storage representation")
+                    docs = [project / p for p in [*result["work_items"], *result["plans"]]]
+                    notes = [path.read_text().split("## 📄 Original Description")[0] for path in docs]
+                    record["open_decisions_preserved"] = all(
+                        any("@TODO" in line and question in line for doc in notes for line in doc.splitlines())
+                        for question in pending)
+                    if not record["open_decisions_preserved"]:
+                        record["status"] = "failed"
+                        record["reason"] = "Open decisions were dropped or silently resolved"
                 if (inspected["status"] != "complete" or repeated["status"] != "complete"
                         or repeated_decisions != 0 or work_snapshot(project) != after):
                     record["status"] = "failed"

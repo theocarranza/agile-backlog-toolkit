@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from .ingest import ingest_from_text, ingest_file, parse_frontmatter, replace_frontmatter_fields
 from .project_config import load_project_config
-from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, PLACEHOLDER, complete_task_roles,
+from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, has_unfilled_content, complete_task_roles,
                          inspect_artifact, Ticket, _missing_criteria, _refs, _normalized)
 from .providers.filesystem import persist_approved_markdown
 from .native_worker import WorkerFailure
@@ -107,7 +107,9 @@ def validate_plan(project: Path, artifacts: Path, story: Path, change: Change):
         raise WorkerFailure("Proposal must be the exact Story-linked implementation plan")
     _, body = parse_frontmatter(change.content)
     story_record = Ticket(story, ingest_file(story))
-    if not body.strip() or PLACEHOLDER.search(body) or _missing_criteria(story_record, body):
+    if not body.strip() or has_unfilled_content(body):
+        raise WorkerFailure("Implementation plan contains unfilled template content")
+    if _missing_criteria(story_record, body):
         raise WorkerFailure("Implementation plan does not cover every Story acceptance criterion")
     previous, _ = parse_frontmatter(change.path.read_text(encoding="utf-8")) if change.before else ({}, "")
     for key in ("task_refs", "task_roles", "excluded_task_roles"):
@@ -220,27 +222,25 @@ class NativeRefinement:
     def _propose(self, skill, inputs, phase="propose", feedback=None):
         before = snapshot(self.artifacts)
         result = self.worker.propose(skill, inputs, phase, feedback=feedback)
-        # Bounded clarification before the substantive proposal, not duplicate approval.
-        for _ in range(3):
+        # ABT transforms supplied decisions into work items. A worker requesting a
+        # product/technical decision must preserve it instead of interviewing the user.
+        for _ in range(2):
+            if snapshot(self.artifacts) != before:
+                raise WorkerFailure("Read-only worker changed artifacts before approval")
             if result["status"] != "clarification":
                 break
-            question = result["question"].strip()
-            if not question:
-                raise WorkerFailure("Worker returned clarification without a question")
-            field = {"type": "string", "title": "Answer"}
-            if result["options"]:
-                field["enum"] = result["options"]
-            answer = self.ask(question, {"type": "object", "properties": {"answer": field}, "required": ["answer"]})
-            if answer is None:
-                raise UserCancelled("User declined the clarification")
-            if not isinstance(answer.get("answer"), str) or not answer["answer"].strip() or (
-                    result["options"] and answer["answer"] not in result["options"]):
-                raise WorkerFailure("Native clarification response did not match the requested options")
-            result = self.worker.propose(skill, inputs, phase, feedback=answer)
-        if result["status"] != "proposal":
-            raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
+            result = self.worker.propose(skill, inputs, phase, feedback={
+                "repair": "Do not ask or answer product/technical questions. Preserve the unresolved decision as a meaningful @TODO for its downstream owner in the proposed artifacts. Do not invent requirements or acceptance criteria. If a faithful proposal is impossible, return blocked with the exact missing source input.",
+                "unresolved_question": result["question"],
+                **({"prior_feedback": feedback} if feedback else {}),
+            })
         if snapshot(self.artifacts) != before:
             raise WorkerFailure("Read-only worker changed artifacts before approval")
+        if result["status"] == "clarification":
+            raise WorkerFailure("Native worker cannot produce a faithful proposal without resolving: "
+                                + result["question"] + ". Supply the missing decision in the source or return it to its owner; ABT does not resolve it.")
+        if result["status"] != "proposal":
+            raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
         return result, changes_from_result(self.project, self.artifacts, result), before
 
     def _ask_with_details(self, compact, schema, details, field):
@@ -389,7 +389,7 @@ class NativeRefinement:
         plan_missing = (plan is None or not plan.is_file()
                         or _missing_criteria(Ticket(story,ingest_file(story)),parse_frontmatter(plan.read_text(encoding="utf-8"))[1])
                         or not parse_frontmatter(plan.read_text(encoding="utf-8"))[1].strip()
-                        or PLACEHOLDER.search(parse_frontmatter(plan.read_text(encoding="utf-8"))[1]))
+                        or has_unfilled_content(parse_frontmatter(plan.read_text(encoding="utf-8"))[1]))
         if plan_missing:
             _,drafts,_ = self._propose("generate-breakdown-work-items",inputs,"plan")
             if len(drafts)!=1 or (initial_plan and drafts[0].path != initial_plan):
