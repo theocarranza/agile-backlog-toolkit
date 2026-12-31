@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Installed-host qualification for refine-backlog (requires a signed-in Codex CLI).
+"""Headless installed-host diagnostic for refine-backlog (requires a signed-in Codex CLI).
+
+This is not Desktop or native form-renderer qualification. A client without
+interactive MCP elicitation cannot approve a live proposal and must report blocked.
 
 Each fixture begins at a different artifact state. The only model prompt invokes
 the entry skill and authorizes local fixture scope; the runner never instructs
@@ -56,15 +59,13 @@ def result_call(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
 
 
 def driver_was_invoked(events: Path) -> bool:
-    def is_inspection(event: str) -> bool:
+    def is_execution(event: str) -> bool:
         try:
             item = json.loads(event).get("item", {})
         except (ValueError, AttributeError):
             return False
-        return (item.get("type") == "mcp_tool_call" and item.get("tool") == "inspect-artifact") or (
-            item.get("type") == "command_execution" and "inspect-artifact" in item.get("command", "")
-        )
-    return any(is_inspection(line) for line in events.read_text(encoding="utf-8").splitlines())
+        return (item.get("type") == "mcp_tool_call" and item.get("tool") == "refine-backlog")
+    return any(is_execution(line) for line in events.read_text(encoding="utf-8").splitlines())
 
 
 def qualify(workspace: Path, case: str, *, codex: str, trust: bool, model: str | None,
@@ -118,6 +119,9 @@ def qualify(workspace: Path, case: str, *, codex: str, trust: bool, model: str |
     except json.JSONDecodeError:
         return {"case": case, "status": "failed", "reason": "inspection did not return JSON"}
     if inspected.returncode or data.get("status") != "complete":
+        event_text = (evidence / "host-events.jsonl").read_text(encoding="utf-8")
+        if "Host did not declare native MCP elicitation" in event_text or "native MCP elicitation failed" in event_text:
+            return {"case": case, "status": "blocked", "reason": "Headless client cannot approve interactive MCP form; use Desktop", "result": data}
         return {"case": case, "status": "failed", "reason": "refinement did not reach complete", "result": data}
     checks = {}
     for ref in data["work_items"]:

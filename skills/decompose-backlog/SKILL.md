@@ -5,6 +5,8 @@ description: >
 license: MIT
 ---
 
+**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow.
+
 # Decompose Backlog
 
 Conductor for turning a parent work item into child Stories in the selected destination. Load the reference files

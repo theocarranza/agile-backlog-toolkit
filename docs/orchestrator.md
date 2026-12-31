@@ -55,20 +55,23 @@ Environment:
 
 ## Native refinement driver
 
-`refine-backlog` coordinates the existing agent-executed skills. It calls the
-read-only inspector through MCP or its CLI equivalent before and after native
-actions. The inspector examines the artifact and actual related documents; it
-returns `status: next` with a named skill and inputs, `blocked` with a repair
-instruction, or `complete` with the validated work-item and plan references.
-The inspector never writes or stores a workflow pointer. A complete tool call
-is not necessarily a complete backlog.
+`refine-backlog` is one MCP operation. The native driver selects the next
+skill from actual Markdown artifacts through the existing read-only inspector,
+invokes the exact installed native skill through a host worker, validates its
+structured proposal, and asks the host for a material user decision when required.
+The local writer applies the accepted bytes; the inspector verifies the result
+before selecting the next action. Instruction-only responses are not completion.
 
-The root's source reference, ordinary parent relationships, and the selected
-child and plan Task references in the living Markdown documents permit
-re-entry without generating duplicates. A draft that passes its raw format
-checks is still a draft. Enrichment and final validation are performed under
-the native skills' existing contracts. The host must also review semantic
-coverage and user-approved scope before returning the final backlog.
+The root source reference, ordinary parent relationships, selected child references
+and plan Task references allow re-entry without creating duplicates or maintaining
+another persistent workflow pointer. The shared native role and quality checks
+reject incomplete proposals before selection. Unsupported hosts, unavailable
+native interaction, conflicts and incomplete work return actionable failures.
+
+The controlled adapter currently targets Codex with the local destination.
+Individual skills retain their existing use on other hosts/providers.
+See [native worker execution](native-worker-execution.md) for the contract and
+qualification boundaries.
 
 ## MCP registration
 

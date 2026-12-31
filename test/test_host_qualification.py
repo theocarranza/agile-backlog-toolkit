@@ -24,4 +24,6 @@ class TestHostQualification(unittest.TestCase):
             for call in ({"type": "command_execution", "command": "agile-backlog-toolkit inspect-artifact --source story.md"},
                          {"type": "mcp_tool_call", "tool": "inspect-artifact"}):
                 event_path.write_text("not-json\n" + json.dumps({"type": "item.completed", "item": call}) + "\n")
-                self.assertTrue(driver_was_invoked(event_path))
+                self.assertFalse(driver_was_invoked(event_path))
+            event_path.write_text(json.dumps({"type":"item.completed","item":{"type":"mcp_tool_call","tool":"refine-backlog"}})+"\n")
+            self.assertTrue(driver_was_invoked(event_path))

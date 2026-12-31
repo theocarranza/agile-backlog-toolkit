@@ -29,7 +29,8 @@ class ToolCallResult:
 
     def to_mcp_content(self) -> list[dict[str, str]]:
         payload = (
-            {"status": "completed", "task_id": self.task_id, "output": self.output}
+            {"status": "instructions" if self.output and self.output.get("mode") == "instructions" else "completed",
+             "task_id": self.task_id, "output": self.output}
             if self.ok
             else {"status": "failed", "task_id": self.task_id, "state": self.state, "error": self.error}
         )
@@ -73,6 +74,37 @@ class OrchestratorEngine:
             )
         return tools
 
+    def refine_backlog(self, arguments: dict[str, Any], ask, *, worker_factory=None) -> dict[str, Any]:
+        """Run the native artifact-driven loop with an injected host worker."""
+        from .native_refinement import NativeRefinement, blocked
+        from .native_worker import CodexWorker, WorkerFailure
+        import os
+
+        if worker_factory is None and os.environ.get("AGILE_NATIVE_HOST") != "codex":
+            return blocked("Native worker adapter is not qualified for this host",
+                           "Use a qualified Codex project connection; standalone native skills remain available.")
+        if os.environ.get("AGILE_WORKER_MODE") == "1":
+            return blocked("Refinement worker cannot recursively start the driver", "Return the native artifact proposal to the parent.")
+        # A completed or blocked entry never starts a model worker.
+        from .refinement import inspect_artifact
+        initial = inspect_artifact(self.project_root, arguments.get("source", ""),
+                                   source_kind=arguments.get("source_kind", "auto"),
+                                   destination=arguments.get("destination"))
+        if initial["status"] != "next":
+            return initial
+        if initial.get("destination") not in {"local", "filesystem"}:
+            return blocked("Controlled refinement currently supports local artifacts",
+                           "Use the native selected-provider skills; no remote write was made.")
+        factory = worker_factory or (lambda: CodexWorker(self.project_root, self.skills_dir,
+                                                             os.environ.get("AGILE_CODEX_EXECUTABLE")))
+        try:
+            with factory() as worker:
+                return NativeRefinement(self.project_root, worker, ask).run(
+                    arguments.get("source", ""), source_kind=arguments.get("source_kind", "auto"),
+                    destination=arguments.get("destination"), language=arguments.get("language"))
+        except (WorkerFailure, OSError, ValueError, KeyError) as error:
+            return blocked(str(error), "Repair the native host boundary and retry the same artifact.")
+
     def run_tool_call(self, name: str, arguments: dict[str, Any] | None) -> ToolCallResult:
         arguments = arguments or {}
         if name not in self._manifests:
@@ -112,10 +144,8 @@ class OrchestratorEngine:
                     return ToolCallResult(ok=True, output=output, task_id=task_id, state=TaskState.COMPLETED.value)
 
             if not critiques and output.get("mode") == "instructions":
-                stream.dispatch(
-                    Event(type="TaskCompletedEvent", payload={"task_id": task_id, "output": output})
-                )
-                return ToolCallResult(ok=True, output=output, task_id=task_id, state=TaskState.COMPLETED.value)
+                # Returning a native briefing is not execution or an observed completion.
+                return ToolCallResult(ok=True, output=output, task_id=task_id, state="Instructions")
 
             if not fail_checks and not critiques:
                 stream.dispatch(

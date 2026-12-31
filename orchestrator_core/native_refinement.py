@@ -1,0 +1,458 @@
+"""Native local refinement controller. The inspector alone decides the next action."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable
+
+from .ingest import ingest_from_text, ingest_file, parse_frontmatter
+from .project_config import load_project_config
+from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, PLACEHOLDER, complete_task_roles,
+                         inspect_artifact, Ticket, _missing_criteria, _refs, _normalized)
+from .providers.filesystem import persist_approved_markdown
+from .native_worker import WorkerFailure
+
+INSPECTOR_SKILLS = frozenset(("generate-work-item", "enrich-work-item", "decompose-backlog",
+                              "generate-breakdown-work-items", "auto-fix-artifact"))
+IDENTITY = ("type", "work_item_type", "provider", "provider_id", "source_ref", "source_digest",
+            "parent_id", "child_refs", "task_role", "plan_ref", "effort_hours")
+
+
+@dataclass(frozen=True)
+class Change:
+    path: Path
+    content: str
+    before: str | None
+
+    @property
+    def metadata(self):
+        return parse_frontmatter(self.content)[0]
+
+    @property
+    def record(self):
+        return ingest_from_text(self.content, filename=self.path.stem)
+
+
+def digest(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def resolve(project: Path, ref: str) -> Path:
+    p = Path(ref)
+    return (p if p.is_absolute() else project / p).resolve()
+
+
+def ref(project: Path, path: Path) -> str:
+    return path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)
+
+
+def blocked(reason: str, recovery: str) -> dict[str, Any]:
+    return {"status": "blocked", "reason": reason, "recovery": recovery}
+
+
+def snapshot(root: Path) -> dict[Path, str]:
+    return {path.resolve(): digest(path) for path in root.rglob("*.md")
+            if path.is_file() and path.resolve().is_relative_to(root)}
+
+
+def changes_from_result(project: Path, artifacts: Path, result: dict) -> tuple[Change, ...]:
+    # Reject symbolic aliases presented as distinct writable paths.
+    paths = tuple((Path(item["path"]) if Path(item["path"]).is_absolute() else project / item["path"])
+                  for item in result["writes"])
+    if any(".." in path.parts or path != path.resolve() for path in paths):
+        raise WorkerFailure("Worker proposed an ambiguous or symbolic artifact path")
+    changes = tuple(Change(path, item["content"], digest(path)) for path,item in zip(paths,result["writes"]))
+    if not changes or len({change.path for change in changes}) != len(changes):
+        raise WorkerFailure("Worker proposal is empty or repeats artifact paths")
+    if any(not change.path.is_relative_to(artifacts) or change.path.suffix != ".md"
+           or change.path.parent == artifacts for change in changes):
+        raise WorkerFailure("Worker proposed a write outside the configured artifact lanes")
+    if any(change.path.relative_to(artifacts).parts[0] not in {"Tickets", "Specs", "Implementation_Plans"}
+           for change in changes):
+        raise WorkerFailure("Worker proposed a write outside native artifact lanes")
+    return changes
+
+
+def same_identity(change: Change, *, except_keys: tuple[str, ...] = ()):
+    if change.before is not None:
+        previous, _ = parse_frontmatter(change.path.read_text(encoding="utf-8"))
+        if any(previous.get(k) != change.metadata.get(k) for k in IDENTITY if k not in except_keys):
+            raise WorkerFailure(f"Worker attempted to change accepted artifact identity: {change.path.name}")
+
+
+def _local_ticket(change: Change, project: Path | None = None):
+    if (change.metadata.get("type") != "ticket" or change.record.type not in WORK_ITEM_TYPES
+            or change.record.provider not in ("local", "filesystem")):
+        raise WorkerFailure(f"Expected a native local work item: {change.path.name}")
+    if project is not None:
+        from .artifact_validator import validate_artifact
+        failures = [check.detail for check in validate_artifact(
+            replace(change.record, source_path=change.path), project_root=project) if check.result == "FAIL"]
+        if failures:
+            raise WorkerFailure(f"Invalid proposed native artifact {change.path.name}: {'; '.join(failures)}")
+
+
+def validate_plan(project: Path, artifacts: Path, story: Path, change: Change):
+    lane = artifacts / "Implementation_Plans"
+    if (not change.path.is_relative_to(lane)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md", change.path.name)
+            or change.metadata.get("type") != "implementation-plan"
+            or resolve(project, str(change.metadata.get("story", ""))) != story):
+        raise WorkerFailure("Proposal must be the exact Story-linked implementation plan")
+    _, body = parse_frontmatter(change.content)
+    story_record = Ticket(story, ingest_file(story))
+    if not body.strip() or PLACEHOLDER.search(body) or _missing_criteria(story_record, body):
+        raise WorkerFailure("Implementation plan does not cover every Story acceptance criterion")
+    previous, _ = parse_frontmatter(change.path.read_text(encoding="utf-8")) if change.before else ({}, "")
+    for key in ("task_refs", "task_roles", "excluded_task_roles"):
+        if _refs(previous.get(key)) != _refs(change.metadata.get(key)):
+            raise WorkerFailure("The planning phase may not invent or change the accepted Task selection")
+
+
+def _replace_frontmatter(text: str, updates: dict) -> str:
+    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
+    if not match:
+        raise WorkerFailure("Plan is missing its native frontmatter")
+    lines = tuple(line for line in match[1].splitlines() if line.split(":", 1)[0].strip() not in updates)
+    entries = tuple(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in updates.items())
+    return "---\n" + "\n".join((*lines, *entries)) + "\n---\n\n" + text[match.end():]
+
+
+def _body(change: Change) -> str:
+    return parse_frontmatter(change.content)[1]
+
+
+def _proposal_text(project: Path, summary: str, changes: tuple[Change, ...]) -> str:
+    # The actual work-item bodies, not the worker's summary alone, establish the proposal.
+    bodies = "\n\n".join(f"{ref(project,c.path)}\n{_body(c).strip()}"
+                         for c in changes if c.metadata.get("type") == "ticket")
+    return f"{summary}\n\n{bodies}".strip()
+
+
+def approve_schema():
+    return {"type": "object", "properties": {"decision": {"type": "string",
+                "title": "Approve scope and in-place refinement", "enum": ["approve", "decline"]}},
+            "required": ["decision"]}
+
+
+def selection_schema(project: Path, tasks: tuple[Change, ...]):
+    choices = [{"const": "all", "title": "All (recommended)"},
+               *({"const": ref(project, c.path), "title": c.record.title} for c in tasks),
+               {"const": "other", "title": "Other (describe)"}]
+    return {"type": "object", "properties": {
+        "selection": {"type": "array", "title": "Select Tasks", "minItems": 1,
+                      "items": {"type": "string", "anyOf": choices}, "default": ["all"]},
+        "other": {"type": "string", "title": "Describe other scope (only if selected)"},
+        "confirm_omissions": {"type": "boolean", "title": "Explicitly allow omitted default operational Tasks",
+                              "default": False}}, "required": ["selection"]}
+
+
+def pick_tasks(decision: dict, roles: tuple[str, ...], paths: tuple[str, ...]) -> tuple[int, ...]:
+    choices = decision.get("selection")
+    if choices == ["all"]:
+        return tuple(range(len(roles)))
+    if (not isinstance(choices, list) or not choices or any(not isinstance(v, str) or v not in paths for v in choices)
+            or len(set(choices)) != len(choices)):
+        raise WorkerFailure("Selection must be all or the exact displayed Task IDs")
+    selected = tuple(i for i, path in enumerate(paths) if path in choices)
+    retained = tuple(roles[index] for index in selected)
+    omitted = frozenset(DEFAULT_TASK_ROLES) - set(retained)
+    if omitted and decision.get("confirm_omissions") is not True:
+        raise WorkerFailure("Default operational Task omission was not explicitly confirmed")
+    if not complete_task_roles(retained, omitted):
+        raise WorkerFailure("Selected Task set does not satisfy native role rules")
+    return selected
+
+
+class UserCancelled(WorkerFailure):
+    pass
+
+
+class NativeRefinement:
+    """Sequential, native-owned local refinement with injected host effects."""
+
+    def __init__(self, project: Path, worker, ask: Callable[[str, dict], dict | None]):
+        self.project = project.resolve()
+        self.worker = worker
+        self.ask = ask
+        self.approved: set[Path] = set()
+        self.reports: list[str] = []
+        self.artifacts = None
+
+    def _persist(self, changes):
+        persist_approved_markdown(self.artifacts,
+                                   tuple((c.path,c.content,c.before) for c in changes))
+        self.approved.update(c.path for c in changes)
+
+    def _propose(self, skill, inputs, phase="propose", feedback=None):
+        before = snapshot(self.artifacts)
+        result = self.worker.propose(skill, inputs, phase, feedback=feedback)
+        # Bounded clarification before the substantive proposal, not duplicate approval.
+        for _ in range(3):
+            if result["status"] != "clarification":
+                break
+            question = result["question"].strip()
+            if not question:
+                raise WorkerFailure("Worker returned clarification without a question")
+            field = {"type": "string", "title": "Answer"}
+            if result["options"]:
+                field["enum"] = result["options"]
+            answer = self.ask(question, {"type": "object", "properties": {"answer": field}, "required": ["answer"]})
+            if answer is None:
+                raise UserCancelled("User declined the clarification")
+            if not isinstance(answer.get("answer"), str) or not answer["answer"].strip() or (
+                    result["options"] and answer["answer"] not in result["options"]):
+                raise WorkerFailure("Native clarification response did not match the requested options")
+            result = self.worker.propose(skill, inputs, phase, feedback=answer)
+        if result["status"] != "proposal":
+            raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
+        if snapshot(self.artifacts) != before:
+            raise WorkerFailure("Read-only worker changed artifacts before approval")
+        return result, changes_from_result(self.project, self.artifacts, result), before
+
+    def _approve(self, summary, changes, before):
+        answer = self.ask(_proposal_text(self.project, summary, changes), approve_schema())
+        if not answer or answer.get("decision") != "approve":
+            raise UserCancelled("User did not approve the proposed scope")
+        if snapshot(self.artifacts) != before:
+            raise WorkerFailure("Artifacts changed while approval was pending; inspect again")
+
+    def _already_accepted(self, path: Path) -> bool:
+        if path in self.approved:
+            return True
+        if not path.is_file():
+            return False
+        metadata, _ = parse_frontmatter(path.read_text(encoding="utf-8"))
+        # The living approved root, parent child set, and plan selection are
+        # native evidence. Never infer permission for unrelated scope.
+        if metadata.get("source_ref") and metadata.get("source_digest"):
+            return True
+        candidates = (metadata.get("parent_id"), metadata.get("plan_ref"))
+        for candidate in (c for c in candidates if c):
+            parent = resolve(self.project, str(candidate))
+            if not parent.is_file() or not parent.is_relative_to(self.artifacts):
+                continue
+            body, _ = parse_frontmatter(parent.read_text(encoding="utf-8"))
+            if path in {resolve(self.project, r) for r in (*_refs(body.get("child_refs")), *_refs(body.get("task_refs")))}:
+                return True
+        return False
+
+    def _ordinary(self, skill, inputs):
+        result, changes, before = self._propose(skill, inputs)
+        if skill == "generate-work-item":
+            tickets = tuple(c for c in changes if c.path.is_relative_to(self.artifacts / "Tickets" / "Ready"))
+            specs = tuple(c for c in changes if c.path.is_relative_to(self.artifacts / "Specs"))
+            if len(tickets) != 1 or len(specs) != 1 or len(changes) != 2:
+                raise WorkerFailure("Native generation must return one root draft and its linked specification")
+            ticket = tickets[0]
+            _local_ticket(ticket,self.project)
+            if ticket.before is not None or ticket.record.type == "Task" or ticket.record.parent_id:
+                raise WorkerFailure("Generation must produce one new proportionate root, not overwrite or invent a parent")
+            if any(ticket.metadata.get(k) != inputs.get(k) for k in ("source_ref", "source_digest")):
+                raise WorkerFailure("Root proposal lost native source identity")
+            if specs[0].path.stem not in ticket.record.body:
+                raise WorkerFailure("Root proposal does not link its supporting specification")
+            if specs[0].before is not None and specs[0].path.read_text(encoding="utf-8") != specs[0].content:
+                raise WorkerFailure("Existing specification conflicts with new root; reconcile it instead of replacing it")
+            changes = (*specs,*tickets)
+            self._approve(result["summary"],changes,before)
+            if inputs.get("source_kind") == "path" and digest(resolve(self.project,inputs["source_ref"])) != inputs["source_digest"]:
+                raise WorkerFailure("Source document changed during proposal approval")
+        elif skill == "decompose-backlog":
+            parent = resolve(self.project, inputs["parent"])
+            parents = tuple(c for c in changes if c.path == parent)
+            children = tuple(c for c in changes if c.path != parent)
+            if len(parents) != 1:
+                raise WorkerFailure("Decomposition must return the same parent with exact child references")
+            parent_change = parents[0]
+            same_identity(parent_change, except_keys=("child_refs",))
+            if _body(parent_change) != parse_frontmatter(parent.read_text(encoding="utf-8"))[1]:
+                raise WorkerFailure("Decomposition may not rewrite the accepted parent content")
+            actual_refs = _refs(parent_change.metadata.get("child_refs"))
+            declared = {resolve(self.project,r) for r in actual_refs}
+            observed = {resolve(self.project,r) for r in inputs.get("existing_children", [])}
+            proposed = {c.path for c in children}
+            if not declared or len(declared) != len(actual_refs) or declared != observed | proposed:
+                raise WorkerFailure("Child proposal and exact selected references do not match")
+            for child in children:
+                _local_ticket(child,self.project)
+                same_identity(child)
+                if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
+                    raise WorkerFailure("Proposed child has incorrect native type or immediate parent")
+            prior,_ = parse_frontmatter(parent.read_text(encoding="utf-8"))
+            previously_selected = {resolve(self.project,r) for r in _refs(prior.get("child_refs"))}
+            if inputs.get("missing_children") and declared != previously_selected:
+                raise WorkerFailure("Resume must retain the already approved child paths")
+            if declared != previously_selected or result["scope_changed"]:
+                self._approve(result["summary"],changes,before)
+            changes = (*parents,*children)
+        else:
+            refs = inputs.get("candidate_tasks") or [inputs.get("source") or inputs.get("file_path")]
+            targets = {resolve(self.project,r) for r in refs if r}
+            if not {c.path for c in changes}.issubset(targets):
+                raise WorkerFailure("Native repair or enrichment attempted to change an unrelated artifact")
+            for c in changes:
+                _local_ticket(c,self.project)
+                if c.before is None:
+                    raise WorkerFailure("Enrichment or repair must edit the exact existing artifact")
+                same_identity(c)
+            if result["scope_changed"] or not all(self._already_accepted(c.path) for c in changes):
+                self._approve(result["summary"],changes,before)
+        self._persist(changes)
+
+    def _breakdown(self, inputs):
+        story = resolve(self.project,inputs["work_item_ref"])
+        plan = resolve(self.project,inputs["plan_path"]) if inputs.get("plan_path") else None
+        initial_plan = plan
+        plan_missing = (plan is None or not plan.is_file()
+                        or _missing_criteria(Ticket(story,ingest_file(story)),parse_frontmatter(plan.read_text(encoding="utf-8"))[1])
+                        or not parse_frontmatter(plan.read_text(encoding="utf-8"))[1].strip()
+                        or PLACEHOLDER.search(parse_frontmatter(plan.read_text(encoding="utf-8"))[1]))
+        if plan_missing:
+            _,drafts,_ = self._propose("generate-breakdown-work-items",inputs,"plan")
+            if len(drafts)!=1 or (initial_plan and drafts[0].path != initial_plan):
+                raise WorkerFailure("Plan phase must return one exact Story-linked plan, not Task drafts")
+            validate_plan(self.project,self.artifacts,story,drafts[0])
+            self._persist(drafts)
+            plan = drafts[0].path
+        plan_text = plan.read_text(encoding="utf-8")
+        validate_plan(self.project,self.artifacts,story,Change(plan,plan_text,digest(plan)))
+        plan_meta,_ = parse_frontmatter(plan_text)
+        prior = _refs(plan_meta.get("task_refs"))
+        prior_paths = {resolve(self.project,r) for r in prior}
+        excluded = frozenset(_refs(plan_meta.get("excluded_task_roles")))
+        feedback = None
+        for _ in range(3):
+            result,tasks,before = self._propose("generate-breakdown-work-items",
+                                               {**inputs,"plan_path":ref(self.project,plan)},"propose",feedback)
+            for task in tasks:
+                _local_ticket(task,self.project)
+                same_identity(task)
+                if (task.record.type!="Task" or resolve(self.project,task.record.parent_id or "")!=story
+                        or resolve(self.project,str(task.metadata.get("plan_ref","")))!=plan
+                        or not task.path.is_relative_to(self.artifacts / "Tickets" / "Ready")):
+                    raise WorkerFailure("Task proposal is not a native child of the exact Story and saved plan")
+                if task.metadata.get("task_role") == "breakdown" and not re.search(
+                        r"(?im)^\s*(?:State|Estado):\s*(?:Done|Concluído)\s*$",task.record.body):
+                    raise WorkerFailure("The native Breakdown Task must record Done")
+            roles = tuple(_normalized(c.metadata.get("task_role")) for c in tasks)
+            if prior:
+                if not {c.path for c in tasks}.issubset(prior_paths):
+                    raise WorkerFailure("Worker proposed a replacement or unselected Task")
+                recorded_roles = dict(zip((resolve(self.project,r) for r in prior),_refs(plan_meta.get("task_roles"))))
+                if recorded_roles and any(recorded_roles.get(c.path)!=role for c,role in zip(tasks,roles)):
+                    raise WorkerFailure("Proposed Task role differs from its recorded selected role")
+                existing = tuple(ingest_file(p).frontmatter.get("task_role","") for p in prior_paths
+                                 if p.is_file() and p not in {c.path for c in tasks})
+                if not complete_task_roles((*existing,*roles),excluded):
+                    raise WorkerFailure("Existing and proposed Tasks do not satisfy the recorded native role selection")
+                if result["scope_changed"]:
+                    self._approve(result["summary"],tasks,before)
+                self._persist(self._estimate(story,tasks,prior_paths))
+                return
+            if inputs.get("existing_tasks"):
+                raise WorkerFailure("Existing Tasks have no approved plan selection; reconcile exact links before proposing replacements")
+            if any(c.before is not None for c in tasks) or not complete_task_roles(roles) or roles[-3:] != DEFAULT_TASK_ROLES:
+                reason = "Proposal missing, duplicating or ordering native operational Tasks incorrectly; do not present selection"
+                # Native worker repairs its own proposal before the user sees it.
+                # No Task writes or additional approval happen during this recovery.
+                if _ == 2:
+                    raise WorkerFailure(reason)
+                feedback = {"repair": reason, "required_roles": ["delivery", *DEFAULT_TASK_ROLES],
+                            "previous_request": feedback}
+                continue
+            numbered = "\n".join(f"{i+1}. {c.record.title} ({roles[i]}) — {ref(self.project,c.path)}"
+                                   for i,c in enumerate(tasks))
+            choice = self.ask(f"Saved and verified plan: {ref(self.project,plan)}\n\n{result['summary']}\n\n{numbered}\n\n"
+                              + _proposal_text(self.project,"",tasks)
+                              + "\n\nApprove all (recommended), or select exact Tasks; selection includes in-place enrichment. "
+                                "Explicitly confirm any operational-role omission.",
+                              selection_schema(self.project,tasks))
+            if choice is None:
+                raise UserCancelled("No Task selection approved")
+            if snapshot(self.artifacts) != before:
+                raise WorkerFailure("Plan or Task artifacts changed while selection was pending")
+            if choice.get("selection") == ["other"]:
+                if not isinstance(choice.get("other"),str) or not choice["other"].strip():
+                    raise WorkerFailure("Describe the requested change before proposing another Task set")
+                feedback={"requested_task_change":choice["other"]}
+                continue
+            indices = pick_tasks(choice,roles,tuple(ref(self.project,c.path) for c in tasks))
+            selected = tuple(tasks[i] for i in indices)
+            omissions = sorted(set(DEFAULT_TASK_ROLES)-{roles[i] for i in indices})
+            updated = _replace_frontmatter(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
+                                                      "task_roles":[roles[i] for i in indices],
+                                                      "excluded_task_roles":omissions})
+            estimated = self._estimate(story,selected,set(c.path for c in selected))
+            self._persist((Change(plan,updated,digest(plan)),*estimated))
+            return
+        raise WorkerFailure("Task scope changed repeatedly; reconsider the exact saved plan before retrying")
+
+    def _estimate(self, story: Path, changes: tuple[Change, ...], selected: set[Path]):
+        """Reuse ABT's authoritative estimation handler after the accepted selection."""
+        from .handlers import handle_estimate_breakdown
+        from .project_config import plugin_dir
+        record=ingest_file(story)
+        proposed={c.path:c for c in changes}
+        # Preserve the exact selected set on interrupted re-entry.
+        candidates=tuple(proposed.get(p) or Change(p,p.read_text(encoding="utf-8"),digest(p))
+                         for p in sorted(selected))
+        result=handle_estimate_breakdown({"provider":"local","story_id":ref(self.project,story),
+                    "story_points":record.story_points,"assignee":record.frontmatter.get("assigned_to"),
+                    "tasks":[{"id":ref(self.project,c.path),"title":c.record.title,
+                              "task_role":c.metadata.get("task_role"),"current_hours":c.record.effort_hours,
+                              "weight":c.metadata.get("weight")} for c in candidates]},
+                    skills_dir=Path(__file__).resolve().parent.parent/"skills",
+                    state_dir=plugin_dir(self.project),instructions="")
+        if not result.get("ok") or result.get("blocked"):
+            raise WorkerFailure(result.get("report") or result.get("error") or "Native estimation blocked")
+        self.reports.append(result.get("report") or result.get("reason") or "No capacity estimate available")
+        hours={entry["item_id"]:entry["fields"]["effort_hours"] for entry in result.get("write_ops",[])}
+        adjusted=tuple(Change(c.path,_replace_frontmatter(c.content,{"effort_hours":hours[ref(self.project,c.path)]}),c.before)
+                       if ref(self.project,c.path) in hours else c for c in candidates)
+        return tuple(c for c in adjusted if c.path in proposed or digest(c.path)!=hashlib.sha256(c.content.encode()).hexdigest())
+
+    def run(self, source: str, *, source_kind="auto", destination=None, language=None):
+        config=load_project_config(self.project)
+        selected=destination or config.provider_mode
+        directory=config.resolve_artifacts_dir(self.project)
+        if selected not in {"local","filesystem"}:
+            return blocked("Controlled native refinement currently requires local artifacts",
+                           "Use the selected provider's native individual skills; no remote publication was attempted.")
+        if directory is None:
+            return blocked("No artifacts path configured","Set the artifact directory in native project configuration.")
+        self.artifacts=directory.resolve()
+        if not self.artifacts.is_relative_to(self.project):
+            return blocked("Artifact path is outside this controlled project","Use an explicitly configured project-local Markdown store for this adapter.")
+        try:
+            previous_action = None
+            repeated = 0
+            for _ in range(120):
+                action=inspect_artifact(self.project,source,source_kind=source_kind,destination=selected)
+                if action["status"] != "next":
+                    return {**action, **({"estimation_reports":self.reports} if self.reports else {})}
+                signature = json.dumps(action, ensure_ascii=False, sort_keys=True)
+                repeated = repeated + 1 if signature == previous_action else 0
+                previous_action = signature
+                if repeated >= 2:
+                    raise WorkerFailure("Native operation still reports the same unfinished contract after two attempts")
+                skill=action["skill"]
+                if skill not in INSPECTOR_SKILLS:
+                    raise WorkerFailure(f"Unknown native refinement action: {skill}")
+                before=snapshot(self.artifacts)
+                inputs={**action["inputs"],"destination":"filesystem",**({"language":language} if language else {})}
+                if skill=="generate-breakdown-work-items":
+                    self._breakdown(inputs)
+                else:
+                    self._ordinary(skill,inputs)
+                after=snapshot(self.artifacts)
+                if before==after:
+                    raise WorkerFailure(f"{skill} made no verifiable artifact progress")
+            raise WorkerFailure("Native refinement exceeded the bounded operation limit")
+        except UserCancelled as error:
+            return {"status": "cancelled", "reason": str(error)}
+        except (WorkerFailure, OSError, ValueError, KeyError, TypeError) as error:
+            return blocked(str(error),"Inspect the exact current artifacts, resolve the reported issue, and retry the same source; do not generate replacements.")

@@ -216,3 +216,52 @@ class FilesystemProvider:
                 )
             )
         return ops
+
+
+def persist_approved_markdown(artifacts_dir: Path, writes: tuple[tuple[Path, str, str | None], ...]) -> None:
+    """Persist exact native worker bytes after approval; reject stale or out-of-scope writes.
+
+    Each entry is (path, content, current SHA-256 or None for absent). The caller
+    prevalidates the native domain contract and orders relation records before children.
+    Partial I/O failure is recoverable from those existing references, not a second ledger.
+    """
+    import hashlib
+    import os
+    import tempfile
+
+    base = artifacts_dir.resolve()
+    def current(path: Path) -> str | None:
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+    if len({path.resolve() for path, _, _ in writes}) != len(writes):
+        raise ValueError("Duplicate native artifact writes")
+    for path, _, expected in writes:
+        if (not path.resolve().is_relative_to(base) or path.suffix.lower() != ".md"
+                or path.is_symlink() or (path.exists() and not path.is_file())):
+            raise ValueError(f"Native artifact path outside configured Markdown store: {path}")
+        if current(path) != expected:
+            raise ValueError(f"Artifact changed since the proposal: {path}")
+    for path, content, expected in writes:
+        if current(path) != expected:
+            raise ValueError(f"Artifact changed before persistence: {path}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
+                                         newline="", delete=False) as temp:
+            temp.write(content)
+            temp_path = Path(temp.name)
+        # Preserve the existing mode when refining an existing artifact.
+        if path.exists():
+            os.chmod(temp_path, path.stat().st_mode & 0o777)
+        # New artifacts must never clobber another writer's file between checks.
+        if expected is None:
+            try:
+                os.link(temp_path, path)
+            finally:
+                temp_path.unlink()
+        else:
+            if current(path) != expected:
+                temp_path.unlink()
+                raise ValueError(f"Artifact changed before replacement: {path}")
+            os.replace(temp_path, path)
+        if path.read_bytes() != content.encode("utf-8"):
+            raise OSError(f"Native artifact read-back failed: {path}")

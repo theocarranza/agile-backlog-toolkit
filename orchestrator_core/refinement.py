@@ -1,6 +1,6 @@
 """Read the backlog, not the conversation, to select the next native Agile action.
 
-The inspection is deliberately read-only. The host runs the returned skill and then
+The inspection is deliberately read-only. The native controller runs the returned skill and
 inspects again. The living documents carry their source, parent and selected child
 references; no workflow ledger, provider write, or inferred approval is created here.
 """
@@ -27,7 +27,18 @@ ENRICHED_FORMATS = {
 }
 CHILD_TYPES = {"Epic": "Feature", "Feature": "User Story", "User Story": "Task"}
 PARENT_TYPES = {child: parent for parent, child in CHILD_TYPES.items()}
-TASK_ROLES = frozenset(("delivery", "staging", "review", "breakdown"))
+DEFAULT_TASK_ROLES = ("staging", "review", "breakdown")
+TASK_ROLES = frozenset(("delivery", *DEFAULT_TASK_ROLES))
+
+
+def complete_task_roles(roles: tuple[str, ...], excluded: frozenset[str] = frozenset()) -> bool:
+    """Native breakdown role invariant, shared by proposal and read-back."""
+    return (bool(roles) and "delivery" in roles
+            and all(role in TASK_ROLES for role in roles)
+            and excluded.issubset(DEFAULT_TASK_ROLES)
+            and (frozenset(DEFAULT_TASK_ROLES) - excluded).issubset(roles)
+            and not excluded.intersection(roles)
+            and all(roles.count(role) <= 1 for role in DEFAULT_TASK_ROLES))
 PLACEHOLDER = re.compile(r"(?i)(?:@TODO\b|\bTBD\b|\bto be defined\b|\ba definir\b|\{\{[^}]+\}\})")
 ITEM_REFERENCE = re.compile(r"^(?:#?\d+|[A-Za-z][A-Za-z0-9_-]*-\d+)$")
 
@@ -290,10 +301,13 @@ def _inspect_story(backlog: Backlog, story: Ticket, children: tuple[Ticket, ...]
                      **base, missing_tasks=[backlog.ref(path) for path in missing])
     task_roles = tuple(_normalized(child.record.frontmatter.get("task_role")) for child in children)
     excluded_roles = frozenset(_refs(plan.metadata.get("excluded_task_roles")))
-    defaults = frozenset(("staging", "review", "breakdown")) - excluded_roles
-    if (not task_roles or any(role not in TASK_ROLES for role in task_roles)
-            or "delivery" not in task_roles or not defaults.issubset(task_roles)
-            or any(task_roles.count(role) > 1 for role in ("staging", "review", "breakdown"))):
+    selected_roles = _refs(plan.metadata.get("task_roles"))
+    selected_role_map = dict(zip(selected_paths, selected_roles))
+    if selected_roles and (len(selected_roles) != len(selected_paths) or
+                           any(selected_role_map.get(child.path) != role for child, role in zip(children, task_roles))):
+        return _blocked("Task roles differ from the approved plan selection",
+                        "Reconcile the selected paths and roles using native breakdown rules.", **base)
+    if not complete_task_roles(task_roles, excluded_roles):
         return _blocked("Task roles are invalid or the selected breakdown is incomplete",
                         "Reconcile the selected Task roles using the native breakdown rules.", **base)
     for child in children:
