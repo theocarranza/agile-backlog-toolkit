@@ -128,12 +128,12 @@ def main() -> None:
     serve(engine, sys.stdin, sys.stdout)
 
 
-def supports_multiselect(version: str, capabilities: dict) -> bool:
+def supports_multiselect(version: str, capabilities: dict, native_discovery: bool = False) -> bool:
     # Current Codex Desktop offers the typed modern form extension even when
     # its MCP client falls back to the older base protocol during initialize.
     extensions = capabilities.get("extensions") or {}
     native_form = extensions.get("openai/elicitation", {}) if isinstance(extensions, dict) else {}
-    return version == "2025-11-25" or (isinstance(native_form, dict) and "form" in native_form)
+    return version == "2025-11-25" or native_discovery or (isinstance(native_form, dict) and "form" in native_form)
 
 
 def serve(engine: OrchestratorEngine, reader, writer) -> None:
@@ -141,13 +141,14 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
     capabilities: dict = {}
     protocol_version = "2024-11-05"
     active_request = None
+    native_discovery = False
 
     def send(payload: dict) -> None:
         writer.write(json.dumps({"jsonrpc": "2.0", **payload}, ensure_ascii=False) + "\n")
         writer.flush()
 
     def ask(message: str, schema: dict) -> dict | None:
-        if any(field.get("type") == "array" for field in schema.get("properties", {}).values()) and not supports_multiselect(protocol_version, capabilities):
+        if any(field.get("type") == "array" for field in schema.get("properties", {}).values()) and not supports_multiselect(protocol_version, capabilities, native_discovery):
             from .native_worker import WorkerFailure
             raise WorkerFailure("Host negotiated an older MCP protocol without multi-select elicitation; use a compatible interactive host.")
         request_id = "abt-choice-" + uuid.uuid4().hex
@@ -186,7 +187,7 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
         if not isinstance(modes, dict) or (modes and "form" not in modes):
             return {"status": "blocked", "reason": "Host did not declare native MCP elicitation",
                     "recovery": "Open a trusted interactive host session with native question controls; no artifacts were changed."}
-        if not supports_multiselect(protocol_version, capabilities):
+        if not supports_multiselect(protocol_version, capabilities, native_discovery):
             return {"status": "blocked", "reason": "Host MCP protocol does not support native Task multi-select",
                     "recovery": "Use a host with MCP 2025-11-25 form support; no artifacts were changed."}
         return engine.refine_backlog(args, ask)
@@ -196,6 +197,16 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
             continue
         try:
             msg = json.loads(line)
+            if msg.get("method") == "server/discover":
+                # Codex 0.179 advertises a newer discovery protocol and native
+                # forms before falling back to the legacy initialize handshake.
+                meta = msg.get("params", {}).get("_meta", {})
+                client = meta.get("io.modelcontextprotocol/clientInfo", {})
+                discovery = meta.get("io.modelcontextprotocol/clientCapabilities", {})
+                modes = discovery.get("elicitation", {})
+                native_discovery = (client.get("name") == "codex-mcp-client"
+                                    and meta.get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+                                    and isinstance(modes, dict) and "form" in modes)
             if msg.get("method") == "initialize":
                 capabilities = msg.get("params", {}).get("capabilities", {})
                 requested = msg.get("params", {}).get("protocolVersion")

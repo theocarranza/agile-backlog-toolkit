@@ -56,7 +56,7 @@ for line in sys.stdin:
 '''
 
 class NativeWireTests(unittest.TestCase):
-    def run_wire(self, accept, *, protocol="2025-11-25", capabilities=None):
+    def run_wire(self, accept, *, protocol="2025-11-25", capabilities=None, discover=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             fixture = Fixture(base / "project")
@@ -82,6 +82,12 @@ class NativeWireTests(unittest.TestCase):
                     self.assertTrue(line,"MCP disconnected")
                     return json.loads(line)
                 try:
+                    if discover:
+                        send({"id":0,"method":"server/discover","params":{"_meta":{
+                            "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                            "io.modelcontextprotocol/clientInfo":{"name":"codex-mcp-client","version":"0.179.0"},
+                            "io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{},"url":{}}}}}})
+                        self.assertEqual(read()["error"]["code"],-32601)
                     send({"id":1,"method":"initialize","params":{"protocolVersion":protocol,"capabilities":capabilities or {"elicitation":{"form":{}}}}})
                     self.assertEqual(read()["result"]["protocolVersion"], protocol)
                     send({"method":"notifications/initialized"})
@@ -144,6 +150,10 @@ class NativeWireTests(unittest.TestCase):
         self.run_wire(True, protocol="2025-06-18", capabilities={
             "elicitation":{"form":{},"url":{}},
             "extensions":{"openai/elicitation":{"form":{}},"openai/form":{}}})
+
+    def test_codex_app_server_legacy_initialize_after_modern_discovery(self):
+        self.run_wire(True, protocol="2025-06-18", discover=True,
+                      capabilities={"elicitation":{"form":{},"url":{}}})
 
     def test_native_mcp_app_server_decline_and_no_task_writes(self):
         self.run_wire(False)

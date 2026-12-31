@@ -194,6 +194,41 @@ class TestNativeRefinement(unittest.TestCase):
             self.assertEqual(len(decisions),1)
             self.assertEqual(worker.events.count(("generate-breakdown-work-items","propose")),2)
 
+    def test_decomposition_validation_repaired_before_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.epic()
+            class WrongFeatureWorker(ScriptWorker):
+                def propose(self,skill,inputs,phase,feedback=None):
+                    proposal=super().propose(skill,inputs,phase,feedback)
+                    if skill=="decompose-backlog" and not feedback:
+                        for item in proposal["writes"]:
+                            if item["path"]==FEATURE:
+                                item["content"]=item["content"].replace("✅ Success Criteria","✅ Acceptance Criteria")
+                    return proposal
+            worker=WrongFeatureWorker(fixture)
+            approvals=[]
+            controller=NativeRefinement(fixture.root,worker,lambda m,s: approvals.append(m) or {"decision":"approve"})
+            controller.artifacts=fixture.root/"AI_Codex"
+            controller._ordinary("decompose-backlog",{"parent":EPIC,"expected_child_type":"Feature","existing_children":[]})
+            self.assertEqual(len(worker.events),2)
+            self.assertEqual(len(approvals),1)
+            self.assertTrue((fixture.root/FEATURE).exists())
+
+    def test_coverage_only_child_repair_preserves_parent_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.feature(children=[STORY]);fixture.story(parent=FEATURE)
+            parent_before=(fixture.root/FEATURE).read_bytes()
+            class CoverageWorker(ScriptWorker):
+                def propose(self,skill,inputs,phase,feedback=None):
+                    original=(fixture.root/STORY).read_text()
+                    return result([{"path":STORY,"content":original.replace("## 🔧 Technical Notes","- [ ] Both totals stay accurate.\n\n## 🔧 Technical Notes")}])
+            controller=NativeRefinement(fixture.root,CoverageWorker(fixture),lambda *_: self.fail("No repeated approval"))
+            controller.artifacts=fixture.root/"AI_Codex"
+            controller._ordinary("decompose-backlog",{"parent":FEATURE,"expected_child_type":"User Story",
+                "existing_children":[STORY],"missing_criteria":["Both totals stay accurate."],"preserve_path":True})
+            self.assertEqual((fixture.root/FEATURE).read_bytes(),parent_before)
+            self.assertIn("Both totals stay accurate.",(fixture.root/STORY).read_text())
+
     def test_cancel_never_writes_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=Fixture(Path(tmp));f.story()

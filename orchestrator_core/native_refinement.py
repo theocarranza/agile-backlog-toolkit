@@ -240,8 +240,8 @@ class NativeRefinement:
                 return True
         return False
 
-    def _ordinary(self, skill, inputs):
-        result, changes, before = self._propose(skill, inputs)
+    def _validate_ordinary(self, skill, inputs, result, changes):
+        needs_approval = False
         if skill == "generate-work-item":
             tickets = tuple(c for c in changes if c.path.is_relative_to(self.artifacts / "Tickets" / "Ready"))
             specs = tuple(c for c in changes if c.path.is_relative_to(self.artifacts / "Specs"))
@@ -258,23 +258,27 @@ class NativeRefinement:
             if specs[0].before is not None and specs[0].path.read_text(encoding="utf-8") != specs[0].content:
                 raise WorkerFailure("Existing specification conflicts with new root; reconcile it instead of replacing it")
             changes = (*specs,*tickets)
-            self._approve(result["summary"],changes,before)
-            if inputs.get("source_kind") == "path" and digest(resolve(self.project,inputs["source_ref"])) != inputs["source_digest"]:
-                raise WorkerFailure("Source document changed during proposal approval")
+            needs_approval = True
         elif skill == "decompose-backlog":
             parent = resolve(self.project, inputs["parent"])
             parents = tuple(c for c in changes if c.path == parent)
             children = tuple(c for c in changes if c.path != parent)
-            if len(parents) != 1:
-                raise WorkerFailure("Decomposition must return the same parent with exact child references")
-            parent_change = parents[0]
-            same_identity(parent_change, except_keys=("child_refs",))
-            if _body(parent_change) != parse_frontmatter(parent.read_text(encoding="utf-8"))[1]:
-                raise WorkerFailure("Decomposition may not rewrite the accepted parent content")
-            actual_refs = _refs(parent_change.metadata.get("child_refs"))
-            declared = {resolve(self.project,r) for r in actual_refs}
+            prior, parent_body = parse_frontmatter(parent.read_text(encoding="utf-8"))
             observed = {resolve(self.project,r) for r in inputs.get("existing_children", [])}
             proposed = {c.path for c in children}
+            # A coverage-only repair may leave the already accepted parent
+            # untouched, but it must not silently add or replace a child.
+            if len(parents) == 0 and inputs.get("missing_criteria") and proposed and proposed.issubset(observed):
+                actual_refs = _refs(prior.get("child_refs"))
+            elif len(parents) == 1:
+                parent_change = parents[0]
+                same_identity(parent_change, except_keys=("child_refs",))
+                if _body(parent_change) != parent_body:
+                    raise WorkerFailure("Decomposition may not rewrite the accepted parent content")
+                actual_refs = _refs(parent_change.metadata.get("child_refs"))
+            else:
+                raise WorkerFailure("Decomposition must return the same parent with exact child references")
+            declared = {resolve(self.project,r) for r in actual_refs}
             if not declared or len(declared) != len(actual_refs) or declared != observed | proposed:
                 raise WorkerFailure("Child proposal and exact selected references do not match")
             for child in children:
@@ -282,12 +286,10 @@ class NativeRefinement:
                 same_identity(child)
                 if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
                     raise WorkerFailure("Proposed child has incorrect native type or immediate parent")
-            prior,_ = parse_frontmatter(parent.read_text(encoding="utf-8"))
             previously_selected = {resolve(self.project,r) for r in _refs(prior.get("child_refs"))}
             if inputs.get("missing_children") and declared != previously_selected:
                 raise WorkerFailure("Resume must retain the already approved child paths")
-            if declared != previously_selected or result["scope_changed"]:
-                self._approve(result["summary"],changes,before)
+            needs_approval = declared != previously_selected or result["scope_changed"]
             changes = (*parents,*children)
         else:
             refs = inputs.get("candidate_tasks") or [inputs.get("source") or inputs.get("file_path")]
@@ -299,9 +301,27 @@ class NativeRefinement:
                 if c.before is None:
                     raise WorkerFailure("Enrichment or repair must edit the exact existing artifact")
                 same_identity(c)
-            if result["scope_changed"] or not all(self._already_accepted(c.path) for c in changes):
-                self._approve(result["summary"],changes,before)
-        self._persist(changes)
+            needs_approval = result["scope_changed"] or not all(self._already_accepted(c.path) for c in changes)
+        return changes, needs_approval
+
+    def _ordinary(self, skill, inputs):
+        feedback = None
+        for attempt in range(3):
+            result, changes, before = self._propose(skill, inputs, feedback=feedback)
+            try:
+                changes, needs_approval = self._validate_ordinary(skill, inputs, result, changes)
+            except WorkerFailure as error:
+                if attempt == 2:
+                    raise
+                feedback = {"repair": str(error)}
+                continue
+            if needs_approval:
+                self._approve(result["summary"], changes, before)
+            if (skill == "generate-work-item" and inputs.get("source_kind") == "path"
+                    and digest(resolve(self.project, inputs["source_ref"])) != inputs["source_digest"]):
+                raise WorkerFailure("Source document changed during proposal approval")
+            self._persist(changes)
+            return
 
     def _breakdown(self, inputs):
         story = resolve(self.project,inputs["work_item_ref"])
