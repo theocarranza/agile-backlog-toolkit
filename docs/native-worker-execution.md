@@ -53,3 +53,40 @@ Baseline: ABT 0.14.0, commit `bd19e323d4283e422f821f4e511b175198629783`. Candida
 | Desktop native multi-select, complete packaged live model flow, Claude and remote providers | Not yet qualified. These are release gates, not implicit passes. |
 
 The next live qualification must run from a freshly installed candidate using a signed-in desktop with native MCP 2025-11-25 form support. Start with an enriched Story and check that all default roles are presented in one native selection, then exercise idea and draft entry. Test the real model's artifacts and the multi-select UI, not merely the transport. No release should be represented as qualified from the scripted tests alone.
+
+## Installed-host qualification for 0.15.0 (2026-12-30)
+
+The cloud candidate was transferred intact to the signed-in local Codex host. Qualification used isolated fresh projects and installer homes; the original live fixture, its installed plugins and product code were not changed. Actual Codex 0.179.0 App Server workers generated the Markdown; a disposable synthetic MCP client answered only the fixture's approvals.
+
+| Entry or recovery case | Outcome | Work items | Plans | Material decisions in passing run |
+| --- | --- | ---: | ---: | ---: |
+| Inline idea | Complete | 6 | 1 | 2 |
+| Backlog Markdown idea | Complete | 6 | 1 | 2 |
+| Raw Story | Complete | 6 | 1 | 2 |
+| Refined Story | Complete | 6 | 1 | 1 |
+| Raw Feature | Complete | 7 | 1 | 3 |
+| Refined Feature (coverage recovery) | Complete | 7 | 1 | 1 |
+| Refined Epic | Complete | 9 | 1 | 3 |
+| Partial Tasks | Complete | 5 | 1 | 0 |
+| Coverage gap | Complete | 5 | 1 | 0 |
+| Already complete | Complete | 5 | 1 | 0 |
+
+Every passing entry returned `complete` on separate inspection; a second invocation returned `complete` with zero choices and identical artifact hashes.
+
+The live trials found three issues that mocks had not exercised:
+
+1. A genuine native Task proposal omitted `provider`. The proposal was rejected before selection or persistence; the worker contract now states the exact required native fields and bounded correction returns the specific validation failure.
+2. A genuine child Feature used partially enriched headings that failed the native validator; a separate Feature coverage repair omitted its unchanged parent. The controller now retries the actual validation failure before approval and permits coverage-only edits to already selected children without rewriting the parent. Both exact fixtures recovered.
+3. Codex advertises its modern discovery/form capability but falls back to the MCP 2025-06-18 initialize handshake. The typed form adapter now recognizes the observed modern discovery and extension declarations; clients without modern form capability remain blocked. The titled multi-select items conform to the native typed schema.
+
+Final desktop regression: 509 tests discovered (508 passed, one live Azure test skipped); three adapter packaging tests passed; static validation passed. The optional repeatable actual-host diagnostic is `python3.12 test/qualify_native_mcp.py --work-dir <new-directory>`. It is explicitly not a visual Desktop renderer test and is not run by default in CI.
+
+The controlled local Codex journey is the qualified release scope. Standalone skills remain available for other hosts and providers. Claude and remote tracker writes are not claimed as live-qualified.
+
+### Actual native host form round trip
+
+A separate signed-in Codex 0.179.0 App Server **parent** invoked the installed ABT MCP tool once, launching the actual native worker. The host emitted one typed `mcpServer/elicitation/request` with the full Task multi-select schema. The disposable test client selected four exact Task paths (not the “all” alias). The native MCP call and the parent turn both completed; independent inspection returned `complete`. The implementation plan recorded exactly those four selected paths in order, with delivery, Staging, Review and Breakdown roles. No Tasks existed before that form response.
+
+This verifies the actual host form request, response and end-to-end artifacts, not a visual click test in the Desktop renderer. The earlier Desktop single-choice canary was manually clicked. No claim is made that the multi-select renderer was visually inspected.
+
+Evidence parent: `01a2c9a4-975b-7870-ae7f-d9cdd47c1ea7`. The reproducible live diagnostic and saved per-case readback records are separate from ordinary CI.
