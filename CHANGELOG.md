@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Pass the controller-resolved artifacts path to every native worker invocation, including environment overrides. Reject out-of-lane proposals before reading or persisting their content, report the rejected paths, and let the same worker repair the proposal before review.
+- Relay the verified terminal result to the owning conversation after the user's final native review, with a visible continuation prompt if the host cannot deliver it. The initial review response now explicitly identifies itself as interim, never as a missing component.
 
 ## [0.16.0] - 2026-12-31
 
