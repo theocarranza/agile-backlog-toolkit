@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Callable, Iterable, Literal
 
 from .ingest import FILENAME_RE, ArtifactRecord
 
@@ -225,6 +225,7 @@ def validate_artifact(
     hierarchy_parent_is_feature: bool | None = None,
     state_dir: Path | None = None,
     project_root: Path | None = None,
+    local_parent_lookup: Callable[[ArtifactRecord, Path], ArtifactRecord | None] = resolve_local_parent,
 ) -> list[CheckResult]:
     """Rule-based validation mirroring validation-checks.md."""
     results: list[CheckResult] = []
@@ -285,6 +286,9 @@ def validate_artifact(
     )
 
     body_format = detect_body_format(record)
+    maturity = record.frontmatter.get("refinement_maturity")
+    if maturity is not None and maturity not in ("draft", "refined"):
+        results.append(CheckResult("refinement-maturity", "FAIL", "refinement_maturity must be draft or refined", "STRUCTURAL"))
 
     if body_format == "raw_generate":
         _append_format_validation(results, name="body-raw-generate-format",
@@ -354,7 +358,7 @@ def validate_artifact(
         record.provider == "local" or (record.provider in (None, "filesystem") and record.parent_id.endswith(".md"))
     ):
         root = project_root or (state_dir.parent if state_dir else Path.cwd())
-        parent = resolve_local_parent(record, root)
+        parent = local_parent_lookup(record, root)
         expected = {"Feature": "Epic", "User Story": "Feature", "Task": "User Story"}.get(artifact_type)
         hierarchy_story_ok = bool(expected and parent and parent.type == expected)
         names = {"Feature": "hierarchy-feature-parent-is-epic", "User Story": "hierarchy-story-parent-is-feature",

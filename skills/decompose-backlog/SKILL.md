@@ -5,7 +5,7 @@ description: >
 license: MIT
 ---
 
-**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow.
+**Orchestrated worker mode:** only when the native refinement controller explicitly supplies a phase and structured result schema, follow [native worker contract](../../references/native-worker-contract.md). Return proposed artifact bytes read-only; native templates, quality rules and phase order still apply. For individual skill calls, continue with the normal interactive workflow. When the worker input contains `parent_proposal`, ingest those exact supplied Markdown bytes for the nominated parent path in place of reading a file. This is an unpersisted proposal; preserve the parent identity and body, and return the complete child draft set with the parent references updated. Do not write anything or ask for a missing file.
 
 # Decompose Backlog
 

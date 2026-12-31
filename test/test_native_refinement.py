@@ -9,7 +9,7 @@ from orchestrator_core.native_refinement import NativeRefinement
 from orchestrator_core.native_worker import decode_result, WorkerFailure
 from orchestrator_core.engine import OrchestratorEngine
 from orchestrator_core.mcp_server import process_message
-from orchestrator_core.ingest import ingest_file, parse_frontmatter
+from orchestrator_core.ingest import ingest_file, parse_frontmatter, replace_frontmatter_fields
 from test_refinement_driver import (
     Fixture, IDEA, STORY, FEATURE, EPIC, PLAN, TASKS, ROLES, TICKETS
 )
@@ -52,6 +52,16 @@ class ScriptWorker:
                 elif source==FEATURE:
                     old=ingest_file(live.root/FEATURE)
                     draft.feature(parent=old.parent_id,children=old.frontmatter.get("child_refs"))
+                    p=draft.root/FEATURE
+                    p.write_text(replace_frontmatter_fields(p.read_text(),{k:v for k,v in old.frontmatter.items() if k in ("source_ref","source_digest","refinement_maturity")}))
+                    from orchestrator_core.refinement import Ticket, _parent_requirements
+                    criteria = _parent_requirements(Ticket(live.root/FEATURE,old))
+                    if criteria:
+                        body = p.read_text().replace("- [ ] Both totals stay accurate.", "\n".join("- [ ] "+criterion for criterion in criteria))
+                        p.write_text(body)
+                elif source==EPIC:
+                    old=ingest_file(live.root/EPIC)
+                    draft.epic(children=old.frontmatter.get("child_refs"))
                 elif source in TASKS:
                     draft.task(source,enriched=True)
                     original=ingest_file(live.root/source)
@@ -61,11 +71,12 @@ class ScriptWorker:
                     raise AssertionError(inputs)
                 return result(output(draft,[source]))
             if skill=="decompose-backlog":
-                if inputs["parent"]==EPIC:
-                    draft.epic(children=[FEATURE]);draft.feature(parent=EPIC)
+                parent=inputs["parent"]
+                before=inputs.get("parent_proposal") or (live.root/parent).read_text()
+                if parent==EPIC:
+                    draft.write(parent,replace_frontmatter_fields(before,{"child_refs":[FEATURE]}));draft.feature(parent=EPIC)
                     return result(output(draft,[EPIC,FEATURE]))
-                old=ingest_file(live.root/FEATURE)
-                draft.feature(children=[STORY],parent=old.parent_id)
+                draft.write(parent,replace_frontmatter_fields(before,{"child_refs":[STORY]}))
                 draft.story(parent=FEATURE)
                 return result(output(draft,[FEATURE,STORY]))
             if skill=="generate-breakdown-work-items":
@@ -169,7 +180,7 @@ class TestNativeRefinement(unittest.TestCase):
     def test_raw_and_enriched_feature(self):
         raw,_=self.scenario(lambda f:f.feature(raw=True),FEATURE)
         refined,_=self.scenario(lambda f:f.feature(),FEATURE)
-        self.assertEqual(raw[0][0],"enrich-work-item")
+        self.assertEqual(raw[0][0],"decompose-backlog")
         self.assertEqual(refined[0][0],"decompose-backlog")
 
     def test_epic(self):
@@ -254,7 +265,7 @@ class TestNativeRefinement(unittest.TestCase):
             controller=NativeRefinement(fixture.root,worker,lambda m,s: approvals.append(m) or {"decision":"approve"})
             controller.artifacts=fixture.root/"AI_Codex"
             controller._ordinary("decompose-backlog",{"parent":EPIC,"expected_child_type":"Feature","existing_children":[]})
-            self.assertEqual(len(worker.events),2)
+            self.assertEqual(len(worker.events),4)
             self.assertEqual(len(approvals),2)
             self.assertTrue((fixture.root/FEATURE).exists())
 

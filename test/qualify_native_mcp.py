@@ -21,7 +21,7 @@ import tomllib
 from qualify_refinement import ROOT, CASES, prepare, work_snapshot
 from test_refinement_driver import Fixture, IDEA
 
-ENTRIES = (*CASES, "inline-idea", "open-decisions")
+ENTRIES = (*CASES, "inline-idea", "open-decisions", "feature-idea")
 
 
 def choose(properties: dict, message: str) -> dict:
@@ -47,6 +47,11 @@ def qualify(workspace: Path, case: str, timeout: int, *, mcp_app: bool = False) 
         fixture = Fixture(project)
         source = "idea.md"
         fixture.write(source, "# Story: Manage a task due date\n\nAdd, edit and clear an optional due date. Tasks without due dates continue to work.\n\n## Acceptance criteria\n- [ ] Users can add, edit and clear an optional due date.\n- [ ] Existing tasks without a due date remain usable.\n\n## Open decisions\n- @TODO (product/design): Choose the date display format.\n- @TODO (implementation planning): Choose the date storage representation.\n")
+    elif case == "feature-idea":
+        project.mkdir()
+        fixture = Fixture(project)
+        source = "idea.md"
+        fixture.write(source, "# Feature request: Add due dates\n\nGive tasks an optional due date and find overdue tasks.\n\n## Acceptance criteria\n- [ ] Users can add, edit and clear an optional due date.\n- [ ] Existing tasks without a due date remain usable.\n- [ ] Show incomplete tasks whose due date precedes the user's local calendar day.\n\n## Open decisions\n- @TODO (product/design): Choose the date display format.\n- @TODO (implementation planning): Choose the date storage representation.\n")
     else:
         source = prepare(project, case)
     home = evidence / "home"
@@ -126,6 +131,11 @@ def qualify(workspace: Path, case: str, timeout: int, *, mcp_app: bool = False) 
                 assert resource["mimeType"] == "text/html;profile=mcp-app"
                 while result["status"] == "review_required":
                     stages.append(result["stage"])
+                    if case == "feature-idea" and len(stages) == 1:
+                        assert stages[0] == "hierarchy"
+                        assert any(doc["type"] == "Feature" and doc["proposed"] for doc in result["documents"])
+                        assert any(doc["type"] == "User Story" and doc["proposed"] for doc in result["documents"])
+                        assert work_snapshot(project) == before, "Hierarchy proposal wrote draft files before approval"
                     assert result["documents"] and len(result["revision"]) == 64
                     fields = result["schema"]["properties"]
                     answer = {"selection": ["all"]} if "selection" in fields else {"decision": "approve"}
@@ -140,9 +150,12 @@ def qualify(workspace: Path, case: str, timeout: int, *, mcp_app: bool = False) 
                       "readback": inspected, "before": before, "after": after, "review_stages": stages}
             if result["status"] == "complete":
                 repeated, repeated_decisions = call(4, "refine-backlog", args)
+                if case == "feature-idea" and mcp_app and (stages[:3] != ["hierarchy", "drafts", "refined"] or any(stage != "breakdown" for stage in stages[3:])):
+                    record["status"] = "failed"
+                    record["reason"] = "New Feature review stages were not in the agreed order"
                 record["reentry"] = repeated
                 record["reentry_decisions"] = repeated_decisions
-                if case == "open-decisions":
+                if case in ("open-decisions", "feature-idea"):
                     pending = ("Choose the date display format", "Choose the date storage representation")
                     docs = [project / p for p in [*result["work_items"], *result["plans"]]]
                     notes = [path.read_text().split("## 📄 Original Description")[0] for path in docs]

@@ -11,10 +11,11 @@ from typing import Any, Callable
 from .ingest import ingest_from_text, ingest_file, parse_frontmatter, replace_frontmatter_fields
 from .project_config import load_project_config
 from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, has_unfilled_content, complete_task_roles,
-                         inspect_artifact, Ticket, _missing_criteria, _refs, _normalized)
+                         inspect_artifact, Ticket, _missing_criteria, _refs, _normalized,
+                         _parent_requirements, _current_body, _text, _criteria, ENRICHED_FORMATS)
 from .providers.filesystem import persist_approved_markdown
 from .native_worker import WorkerFailure
-from .artifact_validator import resolve_language, SECTION_LABELS_BY_LANGUAGE
+from .artifact_validator import resolve_language, SECTION_LABELS_BY_LANGUAGE, detect_body_format
 from .output_formats import (enriched_content, enriched_headings, GENERATE_SECTIONS_BY_LANGUAGE,
                              FEATURE_SECTIONS_BY_LANGUAGE, EPIC_SECTIONS_BY_LANGUAGE)
 
@@ -86,14 +87,18 @@ def same_identity(change: Change, *, except_keys: tuple[str, ...] = ()):
             raise WorkerFailure(f"Worker attempted to change accepted artifact identity: {change.path.name}")
 
 
-def _local_ticket(change: Change, project: Path | None = None):
+def _local_ticket(change: Change, project: Path | None = None, proposals: dict[Path, Change] | None = None):
     if (change.metadata.get("type") != "ticket" or change.record.type not in WORK_ITEM_TYPES
             or change.record.provider not in ("local", "filesystem")):
         raise WorkerFailure(f"Expected native ticket frontmatter: type=ticket, work_item_type=Epic/Feature/User Story/Task, provider=local (or filesystem): {change.path.name}; observed provider={change.record.provider!r}")
     if project is not None:
-        from .artifact_validator import validate_artifact
+        from .artifact_validator import validate_artifact, resolve_local_parent
+        def lookup(record, root):
+            parent = (proposals or {}).get(resolve(root, record.parent_id or ""))
+            return replace(parent.record, source_path=parent.path) if parent else resolve_local_parent(record, root)
         failures = [check.detail for check in validate_artifact(
-            replace(change.record, source_path=change.path), project_root=project) if check.result == "FAIL"]
+            replace(change.record, source_path=change.path), project_root=project,
+            local_parent_lookup=lookup) if check.result == "FAIL"]
         if failures:
             raise WorkerFailure(f"Invalid proposed native artifact {change.path.name}: {'; '.join(failures)}")
 
@@ -276,8 +281,23 @@ class NativeRefinement:
                     "parent": c.record.parent_id if is_ticket else md.get("story"),
                     "role": md.get("task_role"), "body": body, "content": c.content,
                     "proposed": c.path in proposed, "prior_revision": c.before}
+        def order(parent):
+            children = tuple(c for c in related.values() if c.record.parent_id and resolve(self.project, c.record.parent_id) == parent)
+            declared = _refs(related[parent].metadata.get("child_refs"))
+            if plan is not None and related[parent].record.type == "User Story":
+                declared = _refs(related[plan].metadata.get("task_refs")) or tuple(ref(self.project,c.path) for c in changes if c.record.type=="Task")
+            rank = {resolve(self.project,path): index for index,path in enumerate(declared)}
+            return tuple(sorted(children,key=lambda c: (rank.get(c.path,len(rank)),str(c.path))))
+
+        def walk(path, visited):
+            if path not in related or path in visited:
+                return ()
+            return (related[path], *(desc for child in order(path) for desc in walk(child.path, visited | {path})))
+        tree = walk(root, frozenset())
+        included = {c.path for c in tree}
+        ordered = (*tree, *(c for c in related.values() if c.path not in included))
         return {"stage": stage, "summary": summary, "root": ref(self.project, root) if root else None,
-                "documents": [document(c) for c in related.values()]}
+                "documents": [document(c) for c in ordered]}
 
     def _ask_with_details(self, compact, schema, details, field, *, payload=None):
         if hasattr(self.ask, "review") and payload is not None:
@@ -335,7 +355,7 @@ class NativeRefinement:
                 return True
         return False
 
-    def _validate_ordinary(self, skill, inputs, result, changes):
+    def _validate_ordinary(self, skill, inputs, result, changes, *, proposals=None):
         needs_approval = False
         if skill == "generate-work-item":
             tickets = tuple(c for c in changes if c.path.is_relative_to(self.artifacts / "Tickets" / "Ready"))
@@ -344,7 +364,7 @@ class NativeRefinement:
                 raise WorkerFailure("Native generation must return one root draft and its linked specification")
             ticket = tickets[0]
             _local_ticket(ticket,self.project)
-            if ticket.before is not None or ticket.record.type == "Task" or ticket.record.parent_id:
+            if ticket.before is not None or ticket.record.type == "Task" or ticket.record.parent_id or _refs(ticket.metadata.get("child_refs")):
                 raise WorkerFailure("Generation must produce one new proportionate root, not overwrite or invent a parent")
             if any(ticket.metadata.get(k) != inputs.get(k) for k in ("source_ref", "source_digest")):
                 raise WorkerFailure("Root proposal lost native source identity")
@@ -358,7 +378,9 @@ class NativeRefinement:
             parent = resolve(self.project, inputs["parent"])
             parents = tuple(c for c in changes if c.path == parent)
             children = tuple(c for c in changes if c.path != parent)
-            prior, parent_body = parse_frontmatter(parent.read_text(encoding="utf-8"))
+            prior_proposal = (proposals or {}).get(parent)
+            prior_content = prior_proposal.content if prior_proposal else parent.read_text(encoding="utf-8")
+            prior, parent_body = parse_frontmatter(prior_content)
             observed = {resolve(self.project,r) for r in inputs.get("existing_children", [])}
             proposed = {c.path for c in children}
             # A coverage-only repair may leave the already accepted parent
@@ -367,7 +389,8 @@ class NativeRefinement:
                 actual_refs = _refs(prior.get("child_refs"))
             elif len(parents) == 1:
                 parent_change = parents[0]
-                same_identity(parent_change, except_keys=("child_refs",))
+                if any(prior.get(key) != parent_change.metadata.get(key) for key in (*IDENTITY, "refinement_maturity") if key != "child_refs"):
+                    raise WorkerFailure("Decomposition changed the exact parent identity")
                 if _body(parent_change) != parent_body:
                     raise WorkerFailure("Decomposition may not rewrite the accepted parent content")
                 actual_refs = _refs(parent_change.metadata.get("child_refs"))
@@ -383,14 +406,22 @@ class NativeRefinement:
             findings = []
             for child in children:
                 try:
-                    _local_ticket(child,self.project)
+                    _local_ticket(child,self.project,proposals)
                     same_identity(child)
+                    if child.before is None and _refs(child.metadata.get("child_refs")):
+                        raise WorkerFailure("An unsaved child cannot declare an unreviewed descendant set")
                     if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
                         raise WorkerFailure(f"{child.path.name}: proposed child has incorrect native type or immediate parent")
                 except WorkerFailure as error:
                     findings.append(str(error))
             if findings:
                 raise WorkerFailure("Invalid child proposals: " + "; ".join(findings))
+            child_by_path = {c.path: c for c in children}
+            scope = "\n".join(_current_body(Ticket(path, child_by_path[path].record if path in child_by_path else ingest_file(path))) for path in declared)
+            parent_record = ingest_from_text(prior_content, filename=parent.stem)
+            missing = [criterion for criterion in _parent_requirements(Ticket(parent, parent_record)) if _text(criterion) not in _text(scope)]
+            if missing:
+                raise WorkerFailure("Child draft scope omits exact parent requirements: " + "; ".join(missing))
             previously_selected = {resolve(self.project,r) for r in _refs(prior.get("child_refs"))}
             if inputs.get("missing_children") and declared != previously_selected:
                 raise WorkerFailure("Resume must retain the already approved child paths")
@@ -406,23 +437,73 @@ class NativeRefinement:
                 if c.before is None:
                     raise WorkerFailure("Enrichment or repair must edit the exact existing artifact")
                 same_identity(c)
+                if c.record.type != "Task":
+                    old = Ticket(c.path, ingest_file(c.path))
+                    new = Ticket(c.path, c.record)
+                    if detect_body_format(c.record) != ENRICHED_FORMATS[c.record.type]:
+                        raise WorkerFailure(f"{c.path.name}: native refinement must produce the actual enriched format")
+                    requirements = _criteria if c.record.type == "User Story" else _parent_requirements
+                    previous, current = requirements(old), requirements(new)
+                    missing = [criterion for criterion in previous if criterion not in current]
+                    if missing:
+                        raise WorkerFailure(f"{c.path.name}: preserve exact previously supplied criteria: " + "; ".join(missing))
             needs_approval = (result["scope_changed"] or any(c.record.type != "Task" for c in changes)
                               or not all(self._already_accepted(c.path) for c in changes))
         return changes, needs_approval
 
-    def _ordinary(self, skill, inputs):
-        feedback = None
+    def _collect_proposal(self, skill, inputs, feedback=None, *, proposals=None):
+        """Run the existing native skill and validate the returned bytes before review."""
         for attempt in range(3):
             result, changes, before = self._propose(skill, inputs, feedback=feedback)
             try:
-                changes, needs_approval = self._validate_ordinary(skill, inputs, result, changes)
+                changes, needs_approval = self._validate_ordinary(skill, inputs, result, changes, proposals=proposals)
+                return result, changes, needs_approval, before
             except WorkerFailure as error:
                 if attempt == 2:
                     raise
-                feedback = {"repair": str(error)}
-                continue
+                feedback = {"repair": str(error), "prior_feedback": feedback}
+        raise WorkerFailure("Native proposal did not converge")
+
+    def _maturity(self, change, value):
+        if change.metadata.get("type") != "ticket" or change.record.type not in ("Epic", "Feature", "User Story"):
+            return change
+        return replace(change, content=replace_frontmatter_fields(change.content, {"refinement_maturity": value}))
+
+    def _expand_hierarchy(self, initial, feedback):
+        """Expand an unsaved hierarchy by calling the native decomposition skill for each proposed parent."""
+        proposals = {c.path: c for c in initial}
+        from .refinement import CHILD_TYPES
+        pending = [path for path, c in proposals.items()
+                   if c.metadata.get("type") == "ticket" and c.record.type in ("Epic", "Feature") and not _refs(c.metadata.get("child_refs"))]
+        while pending:
+            parent = pending.pop(0)
+            if len(proposals) > 120:
+                raise WorkerFailure("Proposed hierarchy exceeds the native artifact limit")
+            parent_change = proposals[parent]
+            args = {"parent": ref(self.project,parent), "expected_child_type": CHILD_TYPES[parent_change.record.type],
+                    "existing_children": [], "parent_proposal": parent_change.content,
+                    "proposed_artifacts": [ref(self.project, path) for path in proposals]}
+            _, children, _, _ = self._collect_proposal("decompose-backlog", args, feedback, proposals=proposals)
+            for child in children:
+                if child.path != parent and (child.path in proposals or child.before is not None):
+                    raise WorkerFailure("Proposed hierarchy duplicates an existing or already proposed child")
+                proposals[child.path] = child
+                if child.path != parent and child.record.type in ("Epic", "Feature"):
+                    pending.append(child.path)
+        return tuple(proposals.values())
+
+    def _ordinary(self, skill, inputs):
+        feedback = None
+        for attempt in range(3):
+            result, changes, needs_approval, before = self._collect_proposal(skill, inputs, feedback)
+            if skill in ("generate-work-item", "decompose-backlog") and needs_approval:
+                # The proposal remains in memory until both substantive reviews
+                # succeed. No parent or child draft is written ahead of approval.
+                changes = self._expand_hierarchy(changes, feedback)
+                changes = tuple(self._maturity(c, "draft") if c.before is None else c for c in changes)
+            elif skill in ("enrich-work-item", "auto-fix-artifact"):
+                changes = tuple(self._maturity(c, "refined") for c in changes)
             if needs_approval:
-                # A hierarchy is a separate scope decision from reviewing the actual draft text.
                 stages = ("hierarchy", "drafts") if skill in ("generate-work-item", "decompose-backlog") else ("refined",)
                 feedback_request = None
                 for stage in stages:
@@ -438,6 +519,29 @@ class NativeRefinement:
             self._persist(changes)
             return
         raise WorkerFailure("Review changes did not converge; retry the same source")
+
+    def _refine_group(self, candidates):
+        """Prepare all native refined artifacts, then present one exact review."""
+        feedback = None
+        for _ in range(3):
+            before = snapshot(self.artifacts)
+            proposals = []
+            summaries = []
+            for action in candidates:
+                result, changes, _, _ = self._collect_proposal(action["skill"], action["inputs"], feedback)
+                proposals.extend(self._maturity(c, "refined") for c in changes)
+                summaries.append(result["summary"])
+            if len({c.path for c in proposals}) != len(proposals):
+                raise WorkerFailure("Refined proposal repeated an artifact path")
+            if snapshot(self.artifacts) != before:
+                raise WorkerFailure("Artifacts changed while preparing the refined work items")
+            requested = self._approve("\n".join(summaries), tuple(proposals), before, stage="refined")
+            if requested:
+                feedback = {"requested_review_change": requested}
+                continue
+            self._persist(tuple(proposals))
+            return
+        raise WorkerFailure("Refined review changes did not converge; retry the same source")
 
     def _breakdown(self, inputs):
         story = resolve(self.project,inputs["work_item_ref"])
@@ -594,6 +698,9 @@ class NativeRefinement:
                 inputs={**action["inputs"],"destination":"filesystem",**({"language":language} if language else {})}
                 if skill=="generate-breakdown-work-items":
                     self._breakdown(inputs)
+                elif inputs.get("review_candidates"):
+                    candidates = inputs["review_candidates"]
+                    self._refine_group(tuple({**action, "inputs": {**action["inputs"], "destination": "filesystem", **({"language":language} if language else {})}} for action in candidates))
                 else:
                     self._ordinary(skill,inputs)
                 after=snapshot(self.artifacts)

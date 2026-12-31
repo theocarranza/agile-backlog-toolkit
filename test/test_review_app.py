@@ -8,8 +8,9 @@ from orchestrator_core.engine import OrchestratorEngine
 from orchestrator_core.mcp_server import process_message
 from orchestrator_core.native_refinement import NativeRefinement
 from orchestrator_core.review_app import AppReviewSession, MIME, URI, supports_ui, tool_result
-from test_native_refinement import ScriptWorker
-from test_refinement_driver import Fixture, IDEA, STORY, PLAN, TASKS
+from test_native_refinement import ScriptWorker, result, output
+from test_refinement_driver import Fixture, IDEA, STORY, FEATURE, PLAN, TASKS, FEATURE_BODY, RAW, STORY_BODY
+from orchestrator_core.ingest import parse_frontmatter, replace_frontmatter_fields
 
 
 class ReviewAppTest(unittest.TestCase):
@@ -53,6 +54,57 @@ class ReviewAppTest(unittest.TestCase):
             self.assertEqual(app.decide(fourth["run_id"], fourth["revision"], {"selection": ["all"]}), done)
             self.assertEqual(fixture.snapshot(), before)
             self.assertEqual(app.state("unrelated")["status"], "blocked")
+
+    def test_new_feature_and_all_children_have_one_hierarchy_draft_and_refined_review(self):
+        with TemporaryDirectory() as directory:
+            fixture = Fixture(Path(directory))
+            second_story = "AI_Codex/Tickets/Ready/story-progress-details.md"
+            class FeatureWorker(ScriptWorker):
+                def propose(self, skill, inputs, phase, feedback=None):
+                    if skill == "generate-work-item":
+                        self.events.append((skill, phase))
+                        with TemporaryDirectory() as temp:
+                            draft=Fixture(Path(temp))
+                            draft.feature(raw=True)
+                            parent=draft.root/FEATURE
+                            parent.write_text(replace_frontmatter_fields(parent.read_text(), {"source_ref":inputs["source_ref"],"source_digest":inputs["source_digest"]}))
+                            spec="AI_Codex/Specs/task-counts-spec.md"
+                            draft.write(spec,"# Specification\nShow task counts.")
+                            return result(output(draft,[FEATURE,spec]))
+                    if skill == "decompose-backlog":
+                        self.events.append((skill,phase))
+                        self.assert_virtual_parent(inputs)
+                        with TemporaryDirectory() as temp:
+                            draft=Fixture(Path(temp))
+                            draft.write(FEATURE,replace_frontmatter_fields(inputs["parent_proposal"],{"child_refs":[STORY,second_story]}))
+                            draft.story(parent=FEATURE)
+                            draft.ticket(second_story,"User Story",STORY_BODY.replace("Show active and completed task counts","Show task progress details"),parent_id=FEATURE,story_points=2)
+                            return result(output(draft,[FEATURE,STORY,second_story]))
+                    if skill=="enrich-work-item" and inputs["source"]==second_story:
+                        self.events.append((skill,phase))
+                        return result([{"path":second_story,"content":(fixture.root/second_story).read_text()}])
+                    return super().propose(skill,inputs,phase,feedback)
+                def assert_virtual_parent(self,inputs):
+                    assert inputs["parent_proposal"] and not (self.fixture.root/FEATURE).exists()
+            worker=FeatureWorker(fixture)
+            app=AppReviewSession()
+            hierarchy=app.start(lambda ask: NativeRefinement(fixture.root,worker,ask).run(IDEA,source_kind="idea"))
+            self.assertEqual(hierarchy.get("stage"),"hierarchy",hierarchy)
+            self.assertEqual({d["path"] for d in hierarchy["documents"] if d["type"] in ("Feature","User Story")},{FEATURE,STORY,second_story})
+            self.assertFalse((fixture.root/FEATURE).exists())
+            drafts=app.decide(hierarchy["run_id"],hierarchy["revision"],{"decision":"approve"})
+            self.assertEqual(drafts["stage"],"drafts")
+            self.assertFalse((fixture.root/FEATURE).exists())
+            refined=app.decide(drafts["run_id"],drafts["revision"],{"decision":"approve"})
+            self.assertEqual(refined["stage"],"refined",refined)
+            self.assertEqual({d["path"] for d in refined["documents"] if d["proposed"]},{FEATURE,STORY,second_story})
+            for path in (FEATURE,STORY,second_story):
+                self.assertEqual(parse_frontmatter((fixture.root/path).read_text())[0]["refinement_maturity"],"draft")
+            self.assertFalse((fixture.root/PLAN).exists())
+            # Stop here: the group is exact and unmodified before refined approval.
+            done=app.decide(refined["run_id"],refined["revision"],{"decision":"decline"})
+            self.assertEqual(done["status"],"cancelled")
+            self.assertFalse((fixture.root/PLAN).exists())
 
     def test_cancel_at_draft_keeps_source_and_never_writes(self):
         with TemporaryDirectory() as directory:

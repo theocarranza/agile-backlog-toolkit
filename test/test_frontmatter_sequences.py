@@ -46,7 +46,7 @@ class FrontmatterSequences(unittest.TestCase):
             with tempfile.TemporaryDirectory() as draftdir:
                 draft = Fixture(Path(draftdir))
                 draft.story(raw=True, parent=FEATURE)
-                child_text = (draft.root / STORY).read_text()
+                child_text = (draft.root / STORY).read_text() + "\n- [ ] Both totals stay accurate.\n"
             parent_text = parent.read_text().replace("\n---\n", "\nchild_refs:\n" +
                          "".join("  - " + path + "\n" for path in child_paths) + "---\n", 1)
             # No existing children, just like a newly approved Feature with three proposed Stories.
