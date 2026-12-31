@@ -15,7 +15,7 @@ from threading import Thread
 from typing import Any, Callable
 from uuid import uuid4
 
-URI = "ui://agile-backlog-toolkit/review-v3.html"
+URI = "ui://agile-backlog-toolkit/review-v4.html"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = {"uri": URI, "name": "Agile backlog review", "mimeType": MIME}
 APP_VISIBILITY = {"ui": {"visibility": ["app"]}}
@@ -57,8 +57,22 @@ def resource_content() -> dict:
 def tool_result(result: dict) -> dict:
     # Full, exact documents are available to the component; don't make the model
     # repeat them or assert completion while a human decision is pending.
-    brief = ({"status": "review_required", "stage": result["stage"], "summary": result["summary"]}
-             if result.get("status") == "review_required" else result)
+    status = result.get("status")
+    if status == "complete":
+        items, plans = len(result.get("work_items", [])), len(result.get("plans", []))
+        result = {**result, "completion_notice": (
+            f"Native Agile backlog refinement completed: {items} validated work item{'s' if items != 1 else ''} and "
+            f"{plans} implementation plan{'s' if plans != 1 else ''} are saved. "
+            f"Reviewed root: {result.get('root', '')}. "
+            "Recover the existing workflow's current state from the original source and continue from that state. "
+            "Do not repeat completed refinement. This notification is not permission to publish or implement."
+        )}
+    brief = ({"status": "review_required", "stage": result["stage"], "summary": result["summary"],
+              "guidance": "The native review component is handling the human decisions asynchronously. "
+                          "This is an interim result, not a failure or a completion. "
+                          "Invite the user to finish the interactive review; do not claim the component is unavailable "
+                          "from this result or repeat the review. Verify the saved result when completion is reported."}
+             if status == "review_required" else result)
     return {"structuredContent": result,
             "content": [{"type": "text", "text": json.dumps(brief, ensure_ascii=False)}],
             **({"isError": True} if result.get("status") == "blocked" else {})}

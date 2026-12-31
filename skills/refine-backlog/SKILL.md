@@ -24,7 +24,7 @@ license: MIT
    user choices through the host. Do not generate, enrich, decompose, or select
    Tasks in this entry skill. Do not duplicate or imitate native worker decisions.
 3. Interpret the returned result:
-   - review_required: the native interactive component now owns presentation. Tell the user to review it, then stop; do not call the app-only decision or state tools, repeat the tool call, or select or approve anything on the user's behalf. The human button resumes the same controller and displays the next review or verified terminal result.
+   - review_required: the native interactive component now owns presentation. Tell the user to review it, then stop; do not call the app-only decision or state tools, repeat the tool call, or select or approve anything on the user's behalf. The human button resumes the same controller and displays the next review or verified terminal result. The intermediate response does not establish that the component is unavailable. When the completion notice arrives, re-read the existing native result or the containing workflow's current state; do not re-run completed refinement or interpret the notice as permission for later writes.
    - complete: present actual returned work-item and plan paths, and validation status.
    - blocked: present the concrete reason and recovery instruction. Do not claim
      completion or create replacement work items.

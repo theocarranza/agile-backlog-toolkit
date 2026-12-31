@@ -63,6 +63,42 @@ const send=payload=>host.postMessage({jsonrpc:"2.0",...payload},"*");
 const notify=(method,params={})=>send({method,params});
 const pending=new Map();let serial=0,current=null,selected=null,raw=false,busy=false,requested=false;
 let taskSelection=new Set();
+let hostCapabilities={};
+const delivered=new Set();
+const attempted=new Set();
+const continuationText="Resume the existing workflow from its completed backlog refinement.";
+function terminalHandoff(data){
+  if(data.status!=="complete"||!data.completion_notice)return;
+  const button=mk("button","Continue in chat","primary");
+  const hint=mk("p","If the chat does not continue, say: "+continuationText,"muted");
+  button.disabled=!data.run_id||delivered.has(data.run_id)||attempted.has(data.run_id)||!hostCapabilities.message?.text;
+  button.textContent=delivered.has(data.run_id)?"Completion sent to chat":"Continue in chat";
+  button.addEventListener("click",()=>forwardCompletion(data));
+  $("terminal-handoff").append(button,hint);
+}
+async function forwardCompletion(data){
+  // A terminal response to a human review, not hydration or a replay, may
+  // wake the same chat. Only the owner workflow can authorize any later write.
+  if(data.status!=="complete"||!data.completion_notice||!data.run_id||
+     attempted.has(data.run_id)||!hostCapabilities.message?.text)return;
+  attempted.add(data.run_id);
+  status("Backlog complete. Sending the verified result to chat…");showTerminalControls(data);
+  try{
+    const response=await request("ui/message",{role:"user",content:[{type:"text",text:data.completion_notice}]},15000);
+    if(response?.isError)throw new Error("Host did not accept the completion message");
+    delivered.add(data.run_id);
+    status("Native validation confirmed completion. Completion message sent to chat.");
+  }catch(e){
+    status("Backlog complete. Chat continuation could not be confirmed. "+continuationText);
+  }
+  showTerminalControls(data);
+}
+function showTerminalControls(data){
+  const target=$("terminal-handoff");
+  if(!target)return;
+  target.replaceChildren();
+  terminalHandoff(data);
+}
 const stages=[["hierarchy","Hierarchy"],["drafts","Drafts"],["refined","Refined"],["breakdown","Breakdown"]];
 function request(method,params,timeout=1800000){
   return new Promise((resolve,reject)=>{
@@ -158,6 +194,7 @@ function show(data){
     if(data.recovery)$("terminal").append(mk("p",data.recovery));
     if(data.work_items)$("terminal").append(mk("p",data.work_items.length+" work items · "+data.plans.length+" plans"));
     if(data.work_item_tree)$("terminal").append(resultTree(data.work_item_tree));
+    if(data.status==="complete"&&data.completion_notice){const handoff=mk("div");handoff.id="terminal-handoff";$("terminal").append(handoff);showTerminalControls(data)}
     status(data.status==="complete"?"Native validation confirmed completion.":"");resize();return;
   }
   const phase=stages.find(s=>s[0]===data.stage)?.[1]??data.stage;
@@ -168,7 +205,7 @@ function show(data){
   const proposed=data.documents.filter(d=>d.proposed);
   selected=(proposed.find(d=>d.type==="User Story")??proposed.find(d=>d.type==="Task")??proposed[0]??data.documents[0])?.path;
   raw=false;taskSelection=new Set(proposed.filter(selectable).map(d=>d.path));$("confirm").checked=false;
-  $("hint").textContent=selectionMode()?"Review the saved plan and select Tasks.":"Review the exact proposed "+phase.toLowerCase()+".";
+  $("hint").textContent=selectionMode()?"Review the saved plan and select Tasks. After the final review, the component sends the completion notice to chat.":"Review the exact proposed "+phase.toLowerCase()+".";
   $("approve").textContent=selectionMode()?"Approve selected Tasks":"Approve "+phase.toLowerCase();
   status("Awaiting your decision. No proposed changes have been applied.");tree();preview();$("document").scrollTop=0;updateButtons();resize();
 }
@@ -180,6 +217,7 @@ async function decide(answer){
       busy=false;loading(null);status(result.reason+" "+(result.recovery??""));updateButtons();tree();resize();return;
     }
     show(result);
+    if(result.status==="complete")await forwardCompletion(result);
   }catch(e){busy=false;loading(null);status("Decision response unavailable: "+e.message+". Refresh to recover.");updateButtons();tree();resize()}
 }
 $("raw-toggle").addEventListener("click",()=>{raw=!raw;preview();resize()});
@@ -204,7 +242,7 @@ window.addEventListener("message",event=>{
   }
 });
 request("ui/initialize",{appInfo:{name:"Agile backlog review",version:"1.0.0"},appCapabilities:{},protocolVersion:"2026-01-26"},30000)
-.then(()=>{notify("ui/notifications/initialized");if(!current){loading("Connected · waiting for the review…");status("Host connected. Waiting for review…")}resize()}).catch(e=>{if(!current){loading(null);status(e.message)}});
+.then(result=>{hostCapabilities=result?.hostCapabilities??{};notify("ui/notifications/initialized");if(!current){loading("Connected · waiting for the review…");status("Host connected. Waiting for review…")}resize()}).catch(e=>{if(!current){loading(null);status(e.message)}});
 new ResizeObserver(resize).observe(document.body);
 </script>
 </body>

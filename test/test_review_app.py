@@ -210,3 +210,10 @@ class ReviewAppTest(unittest.TestCase):
             result=tool_result({"status":"review_required","stage":"drafts","summary":"Review","documents":[{"content":"example"}]})
             self.assertNotIn("example",result["content"][0]["text"])
             self.assertEqual(result["structuredContent"]["documents"][0]["content"],"example")
+            self.assertIn("interim result",json.loads(result["content"][0]["text"])["guidance"])
+            done=tool_result({"status":"complete","run_id":"review-1","root":STORY,"work_items":[STORY],"plans":[PLAN]})
+            text=done["structuredContent"]["completion_notice"]
+            self.assertIn("1 validated work item and 1 implementation plan",text)
+            self.assertIn(STORY,text)
+            self.assertIn("not permission to publish or implement",text)
+            self.assertNotIn("completion_notice",tool_result({"status":"cancelled"})["structuredContent"])

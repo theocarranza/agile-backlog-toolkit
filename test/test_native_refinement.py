@@ -1,6 +1,7 @@
 """Exercise the real dispatcher, including proposal/decision order, with a scripted worker."""
 from pathlib import Path
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -126,6 +127,94 @@ class TestNativeRefinement(unittest.TestCase):
         self.assertEqual(len(decisions),4)
         self.assertEqual(events[:4],[("generate-work-item","propose"),("enrich-work-item","propose"),
                                        ("generate-breakdown-work-items","plan"),("generate-breakdown-work-items","propose")])
+
+    def test_effective_artifact_root_is_authoritative_and_wrong_lane_recovers(self):
+        staging = ".upf-tools/staging/agile"
+        for recovers in (True, False):
+            with self.subTest(recovers=recovers), tempfile.TemporaryDirectory() as tmp:
+                fixture = Fixture(Path(tmp))
+                source = "_bmad-output/prd-day-002/prd-day-002.md"
+                fixture.write(source, "# Product requirements\n" + IDEA)
+                baseline = fixture.snapshot()
+                proposals = []
+                decisions = []
+                class LaneWorker(ScriptWorker):
+                    def propose(self, skill, inputs, phase, feedback=None):
+                        self_test.assertEqual(inputs["artifacts_path"], staging)
+                        self_test.assertEqual(fixture.snapshot(), baseline)
+                        proposal = super().propose(skill, inputs, phase, feedback)
+                        proposals.append(feedback)
+                        if feedback:
+                            self_test.assertIn(STORY, feedback["repair"])
+                            self_test.assertIn(staging, feedback["repair"])
+                            if recovers:
+                                return {**proposal, "writes": [
+                                    {**item, "path": item["path"].replace("AI_Codex/", staging + "/"),
+                                     "content": item["content"].replace("AI_Codex/", staging + "/")}
+                                    for item in proposal["writes"]]}
+                        return proposal
+                self_test = self
+                def ask(message, schema):
+                    decisions.append(message)
+                    self.assertEqual(fixture.snapshot(), baseline)
+                    return {"decision": "decline"}
+                with patch.dict(os.environ, {"AGILE_WORKFLOW_ARTIFACTS_PATH": str(fixture.root / staging)}):
+                    value = NativeRefinement(fixture.root, LaneWorker(fixture), ask).run(source, source_kind="path")
+                self.assertEqual(fixture.snapshot(), baseline)
+                self.assertFalse((fixture.root / staging).exists())
+                if recovers:
+                    self.assertEqual(value["status"], "cancelled", value)
+                    self.assertEqual(len(proposals), 2)
+                    self.assertEqual(len(decisions), 1)
+                else:
+                    self.assertEqual(value["status"], "blocked", value)
+                    self.assertEqual(len(proposals), 3)
+                    self.assertEqual(decisions, [])
+                    self.assertIn(STORY, value["reason"])
+                    self.assertIn(staging, value["reason"])
+
+    def test_full_native_driver_respects_overridden_root_from_prd(self):
+        staging = ".upf-tools/staging/agile"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Fixture(Path(tmp))
+            source = "_bmad-output/prd-day-002/prd-day-002.md"
+            fixture.write(source, "# Product requirements\n" + IDEA)
+            approved = fixture.write("AI_Codex/Tickets/Ready/unrelated.md", "# Existing owner artifact")
+            stages = []
+            class LaneWorker:
+                def propose(self, skill, inputs, phase, feedback=None):
+                    self_test.assertEqual(inputs["artifacts_path"], staging)
+                    stages.append((skill, phase))
+                    # Adapt only the scripted test fixture; the real controller
+                    # and its paths, validations, decisions and writes are untouched.
+                    with tempfile.TemporaryDirectory() as mirror:
+                        default = Fixture(Path(mirror))
+                        lane = fixture.root / staging
+                        for artifact in lane.rglob("*.md"):
+                            default.write("AI_Codex/" + artifact.relative_to(lane).as_posix(),
+                                          artifact.read_text().replace(staging + "/", "AI_Codex/"))
+                        normalized = json.loads(json.dumps(inputs).replace(staging + "/", "AI_Codex/"))
+                        proposal = ScriptWorker(default).propose(skill, normalized, phase, feedback)
+                        return json.loads(json.dumps(proposal).replace("AI_Codex/", staging + "/"))
+            self_test = self
+            def ask(message, schema):
+                return {"selection": ["all"]} if "selection" in schema["properties"] else {"decision": "approve"}
+            with patch.dict(os.environ, {"AGILE_WORKFLOW_ARTIFACTS_PATH": str(fixture.root / staging)}):
+                controller = NativeRefinement(fixture.root, LaneWorker(), ask)
+                value = controller.run(source, source_kind="path")
+                self.assertEqual(value["status"], "complete", value)
+                self.assertEqual(set(value["work_items"]), {path.replace("AI_Codex", staging) for path in (STORY, *TASKS)})
+                self.assertEqual(value["plans"], [PLAN.replace("AI_Codex", staging)])
+                before = fixture.snapshot()
+                count = len(stages)
+                self.assertEqual(controller.run(source, source_kind="path")["status"], "complete")
+                self.assertEqual(fixture.snapshot(), before)
+                self.assertEqual(len(stages), count)
+            self.assertEqual(list((fixture.root / "AI_Codex").rglob("*.md")), [approved])
+            self.assertEqual(approved.read_text(), "# Existing owner artifact")
+            self.assertIn(("generate-work-item", "propose"), stages)
+            self.assertIn(("enrich-work-item", "propose"), stages)
+            self.assertIn(("generate-breakdown-work-items", "plan"), stages)
 
     def test_worker_clarification_is_retried_without_user_interview(self):
         with tempfile.TemporaryDirectory() as tmp:
