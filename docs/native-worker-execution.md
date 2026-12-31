@@ -112,3 +112,9 @@ A real signed-in worker resumed a disposable copy of the exact blocked trial. It
 The Desktop screenshots also exposed an oversized approval form. The actual two-Story split changed from 5,678 characters of proposed document text to an 866-character compact review of the exact items/scope/criteria. Full proposed documents remain available through optional paged review; returning to the same review never writes, changes the proposals, or implicitly approves a selection. Native renderer pixel-level improvement requires a fresh Desktop test.
 
 Final local suite: 517 tests discovered, 516 passed, one live Azure skipped; three adapter packaging checks passed. The worker boundary and optional review navigation regressions passed separately. This is a local qualification candidate, not a published release.
+
+## DAY-002: final Desktop qualification for 0.15.1
+
+The user resumed the original live fixture using the same source path after installing 0.15.1-dev.2. The actual Desktop refinement returned `complete`, with two native elicitation interactions during the final resume. Independent readback verified every one of the 14 work items with the native validator: one Feature, two Stories and eleven Tasks. The two plan selections contain five and six Tasks respectively, each ending in Staging, Review and Breakdown. All seven already completed overdue-Story artifacts retained their prior SHA-256 digests. A new native MCP connection invoked the completed source again and returned `complete` with zero decisions, no model execution, and identical hashes for every artifact.
+
+This closes the two observed DAY-002 regressions in the qualified local Codex path. The stable 0.15.1 candidate differs from the verified dev.2 build only in version metadata and the release record. Remote tracker writes and non-Codex controlled workers are not included in live qualification.
