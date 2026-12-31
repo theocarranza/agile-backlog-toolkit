@@ -126,7 +126,7 @@ def qualify(workspace: Path, case: str, timeout: int, *, mcp_app: bool = False) 
             if mcp_app:
                 if decisions:
                     raise RuntimeError("UI host unexpectedly received a plaintext native question")
-                send({"id": 1000, "method": "resources/read", "params": {"uri": "ui://agile-backlog-toolkit/review-v2.html"}})
+                send({"id": 1000, "method": "resources/read", "params": {"uri": "ui://agile-backlog-toolkit/review-v3.html"}})
                 resource = receive()["result"]["contents"][0]
                 assert resource["mimeType"] == "text/html;profile=mcp-app"
                 while result["status"] == "review_required":

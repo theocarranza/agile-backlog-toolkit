@@ -34,9 +34,20 @@ const measure=()=>{
           pageOverflow:document.documentElement.scrollWidth>innerWidth};
 };
 const rendered=measure();
+const idleHidden=$("loading").hidden;
 $("raw-toggle").click();
 const rawGeometry=measure();
-document.body.setAttribute("data-layout-check",JSON.stringify({rendered,raw:rawGeometry}));
+// Only this standalone browser fixture simulates a decision; no live
+// server is connected. Inspect immediately while the request is pending.
+decide({decision:"approve"});
+const loadingVisible=!$("loading").hidden && $("loading").getBoundingClientRect().height>0;
+const reviewBusy=$("layout").getAttribute("aria-busy")==="true";
+const controlsDisabled=["approve","cancel","revise"].every(id=>$(id).disabled);
+const busyGeometry=measure();
+show({status:"complete",work_items:[],plans:[]});
+const doneHidden=$("loading").hidden && $("layout").getAttribute("aria-busy")==="false";
+document.body.setAttribute("data-layout-check",JSON.stringify({rendered,raw:rawGeometry,busy:busyGeometry}));
+document.body.setAttribute("data-loading-check",JSON.stringify({idleHidden,loadingVisible,reviewBusy,controlsDisabled,doneHidden}));
 </script>
 """.replace("PAYLOAD", json.dumps(payload))
         with TemporaryDirectory() as tmp:
@@ -53,6 +64,11 @@ document.body.setAttribute("data-layout-check",JSON.stringify({rendered,raw:rawG
                     match = re.search(r'data-layout-check="([^"]+)"', completed.stdout)
                     self.assertIsNotNone(match, completed.stderr[-2000:])
                     measures = json.loads(html.unescape(match.group(1)))
+                    loading = re.search(r'data-loading-check="([^"]+)"', completed.stdout)
+                    self.assertIsNotNone(loading)
+                    self.assertEqual(json.loads(html.unescape(loading.group(1))), {
+                        "idleHidden": True, "loadingVisible": True, "reviewBusy": True,
+                        "controlsDisabled": True, "doneHidden": True})
                     for mode, geometry in measures.items():
                         with self.subTest(mode=mode):
                             self.assertLessEqual(geometry["panelBottom"], geometry["footerTop"] + .5)

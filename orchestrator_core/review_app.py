@@ -15,7 +15,7 @@ from threading import Thread
 from typing import Any, Callable
 from uuid import uuid4
 
-URI = "ui://agile-backlog-toolkit/review-v2.html"
+URI = "ui://agile-backlog-toolkit/review-v3.html"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = {"uri": URI, "name": "Agile backlog review", "mimeType": MIME}
 APP_VISIBILITY = {"ui": {"visibility": ["app"]}}

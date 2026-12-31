@@ -9,6 +9,7 @@
 *{box-sizing:border-box}body{margin:0;background:transparent;color:inherit;padding:14px}
 header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:20px;line-height:1.2;margin:0}h2{font-size:18px;line-height:1.35;margin:3px 0 12px}h3{font-size:15px;margin:14px 0 5px}
 p{margin:5px 0 10px}small,.muted{color:var(--subtle);font-size:12px}.badge{padding:3px 9px;border-radius:12px;background:var(--selected);font-size:12px}.count{margin-left:auto;color:var(--subtle)}
+.loading{display:flex;align-items:center;gap:10px;background:var(--selected);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0;font-weight:600}.spinner{width:19px;height:19px;flex:none;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .85s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 .steps{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:13px 0}
 .step{color:var(--subtle);padding:4px 9px;border-radius:16px;font-size:13px}
 .step[aria-current=step]{border:1px solid var(--accent);background:var(--selected);color:inherit;font-weight:600}
@@ -36,6 +37,7 @@ button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 1
 <body>
 <header><h1>Backlog refinement</h1><span class="badge" id="badge">Connecting</span><span class="count" id="count"></span></header>
 <div class="steps" id="steps" aria-label="Refinement stages"></div>
+<div id="loading" class="loading" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span id="loading-text">Connecting to the native workflow…</span></div>
 <div id="layout" class="layout" hidden>
 <nav aria-label="Work-item hierarchy" id="tree"></nav>
 <article aria-label="Selected work item" id="document">
@@ -69,6 +71,7 @@ function request(method,params,timeout=1800000){
   });
 }
 const status=text=>{$("status").textContent=text};
+function loading(text){$("loading").hidden=!text;$("loading-text").textContent=text??"";$("layout").setAttribute("aria-busy",String(Boolean(text)));resize()}
 const resize=()=>notify("ui/notifications/size-changed",{height:Math.ceil(document.documentElement.scrollHeight)});
 function unwrap(result){
   if(!result)throw new Error("Empty server response");
@@ -146,7 +149,7 @@ function resultTree(item){
   return block;
 }
 function show(data){
-  current=data;busy=false;requested=false;$("feedback").value="";$("changes").hidden=true;
+  current=data;busy=false;loading(null);requested=false;$("feedback").value="";$("changes").hidden=true;
   $("terminal").hidden=data.status==="review_required";$("layout").hidden=data.status!=="review_required";$("actions").hidden=data.status!=="review_required";
   if(data.status!=="review_required"){
     $("badge").textContent=data.status;$("count").textContent="";
@@ -170,14 +173,14 @@ function show(data){
   status("Awaiting your decision. No proposed changes have been applied.");tree();preview();$("document").scrollTop=0;updateButtons();resize();
 }
 async function decide(answer){
-  if(busy||current?.status!=="review_required")return;busy=true;updateButtons();tree();status("Continuing native refinement…");
+  if(busy||current?.status!=="review_required")return;busy=true;updateButtons();tree();loading("Processing your decision · preparing the next step…");status("Continuing native refinement…");
   try{
     const result=unwrap(await request("tools/call",{name:"refinement-review-decision",arguments:{run_id:current.run_id,revision:current.revision,answer}}));
     if(result.status==="blocked"&&!result.run_id){
-      busy=false;status(result.reason+" "+(result.recovery??""));updateButtons();tree();resize();return;
+      busy=false;loading(null);status(result.reason+" "+(result.recovery??""));updateButtons();tree();resize();return;
     }
     show(result);
-  }catch(e){busy=false;status("Decision response unavailable: "+e.message+". Refresh to recover.");updateButtons();tree();resize()}
+  }catch(e){busy=false;loading(null);status("Decision response unavailable: "+e.message+". Refresh to recover.");updateButtons();tree();resize()}
 }
 $("raw-toggle").addEventListener("click",()=>{raw=!raw;preview();resize()});
 $("feedback").addEventListener("input",updateButtons);$("confirm").addEventListener("change",updateButtons);
@@ -201,7 +204,7 @@ window.addEventListener("message",event=>{
   }
 });
 request("ui/initialize",{appInfo:{name:"Agile backlog review",version:"1.0.0"},appCapabilities:{},protocolVersion:"2026-01-26"},30000)
-.then(()=>{notify("ui/notifications/initialized");status("Host connected. Waiting for review…");resize()}).catch(e=>status(e.message));
+.then(()=>{notify("ui/notifications/initialized");if(!current){loading("Connected · waiting for the review…");status("Host connected. Waiting for review…")}resize()}).catch(e=>{if(!current){loading(null);status(e.message)}});
 new ResizeObserver(resize).observe(document.body);
 </script>
 </body>
