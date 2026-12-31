@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from .ingest import ingest_from_text, ingest_file, parse_frontmatter
+from .ingest import ingest_from_text, ingest_file, parse_frontmatter, replace_frontmatter_fields
 from .project_config import load_project_config
 from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, PLACEHOLDER, complete_task_roles,
                          inspect_artifact, Ticket, _missing_criteria, _refs, _normalized)
@@ -111,14 +111,6 @@ def validate_plan(project: Path, artifacts: Path, story: Path, change: Change):
         if _refs(previous.get(key)) != _refs(change.metadata.get(key)):
             raise WorkerFailure("The planning phase may not invent or change the accepted Task selection")
 
-
-def _replace_frontmatter(text: str, updates: dict) -> str:
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
-    if not match:
-        raise WorkerFailure("Plan is missing its native frontmatter")
-    lines = tuple(line for line in match[1].splitlines() if line.split(":", 1)[0].strip() not in updates)
-    entries = tuple(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in updates.items())
-    return "---\n" + "\n".join((*lines, *entries)) + "\n---\n\n" + text[match.end():]
 
 
 def _body(change: Change) -> str:
@@ -280,12 +272,22 @@ class NativeRefinement:
                 raise WorkerFailure("Decomposition must return the same parent with exact child references")
             declared = {resolve(self.project,r) for r in actual_refs}
             if not declared or len(declared) != len(actual_refs) or declared != observed | proposed:
-                raise WorkerFailure("Child proposal and exact selected references do not match")
+                raise WorkerFailure(
+                    f"Child proposal and exact selected references do not match: "
+                    f"parent child_refs={list(actual_refs)}, observed children={sorted(ref(self.project,p) for p in observed)}, "
+                    f"proposed children={sorted(ref(self.project,p) for p in proposed)}. "
+                    "Return all exact observed and proposed child paths in child_refs; preserve any already approved child references.")
+            findings = []
             for child in children:
-                _local_ticket(child,self.project)
-                same_identity(child)
-                if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
-                    raise WorkerFailure("Proposed child has incorrect native type or immediate parent")
+                try:
+                    _local_ticket(child,self.project)
+                    same_identity(child)
+                    if child.record.type != inputs["expected_child_type"] or resolve(self.project,child.record.parent_id or "") != parent:
+                        raise WorkerFailure(f"{child.path.name}: proposed child has incorrect native type or immediate parent")
+                except WorkerFailure as error:
+                    findings.append(str(error))
+            if findings:
+                raise WorkerFailure("Invalid child proposals: " + "; ".join(findings))
             previously_selected = {resolve(self.project,r) for r in _refs(prior.get("child_refs"))}
             if inputs.get("missing_children") and declared != previously_selected:
                 raise WorkerFailure("Resume must retain the already approved child paths")
@@ -411,7 +413,7 @@ class NativeRefinement:
             indices = pick_tasks(choice,roles,tuple(ref(self.project,c.path) for c in tasks))
             selected = tuple(tasks[i] for i in indices)
             omissions = sorted(set(DEFAULT_TASK_ROLES)-{roles[i] for i in indices})
-            updated = _replace_frontmatter(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
+            updated = replace_frontmatter_fields(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
                                                       "task_roles":[roles[i] for i in indices],
                                                       "excluded_task_roles":omissions})
             estimated = self._estimate(story,selected,set(c.path for c in selected))
@@ -439,7 +441,7 @@ class NativeRefinement:
             raise WorkerFailure(result.get("report") or result.get("error") or "Native estimation blocked")
         self.reports.append(result.get("report") or result.get("reason") or "No capacity estimate available")
         hours={entry["item_id"]:entry["fields"]["effort_hours"] for entry in result.get("write_ops",[])}
-        adjusted=tuple(Change(c.path,_replace_frontmatter(c.content,{"effort_hours":hours[ref(self.project,c.path)]}),c.before)
+        adjusted=tuple(Change(c.path,replace_frontmatter_fields(c.content,{"effort_hours":hours[ref(self.project,c.path)]}),c.before)
                        if ref(self.project,c.path) in hours else c for c in candidates)
         return tuple(c for c in adjusted if c.path in proposed or digest(c.path)!=hashlib.sha256(c.content.encode()).hexdigest())
 

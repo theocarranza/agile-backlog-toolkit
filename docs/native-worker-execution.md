@@ -90,3 +90,13 @@ A separate signed-in Codex 0.179.0 App Server **parent** invoked the installed A
 This verifies the actual host form request, response and end-to-end artifacts, not a visual click test in the Desktop renderer. The earlier Desktop single-choice canary was manually clicked. No claim is made that the multi-select renderer was visually inspected.
 
 Evidence parent: `01a2c9a4-975b-7870-ae7f-d9cdd47c1ea7`. The reproducible live diagnostic and saved per-case readback records are separate from ordinary CI.
+
+## DAY-002 follow-up: local 0.15.1-dev.1
+
+The actual Desktop DAY-002 trial saved the user-approved Feature and specification, then stopped during its first decomposition. The native worker proposed three Stories and valid block-sequence YAML in the Feature's `child_refs`. The shared, flat frontmatter parser recognized only flow lists, silently parsed the block as an empty value, and the controller's generic mismatch feedback incorrectly led the worker to search for a prior selected child set.
+
+The smallest owner-correct repair is in ABT's shared artifact parser: recognize flat block sequences and replace entire metadata fields without dangling continuation lines. The native controller reports the actual declared, observed and proposed paths. Replaying the captured proposal revealed three independently invalid raw Stories without the required specification links; the controller now aggregates those native validation failures in one repair request, and the native worker contract explicitly requires the canonical decomposition draft shape or the real raw-format spec link. No validation guard was removed.
+
+Regression coverage: four focused tests for block/flow equivalence, indentless lists, exact field replacement, and a three-child decomposition that corrects all native validation findings before a single synthetic approval. Final local suite: 513 tests discovered, 512 passed, one live Azure skipped. A real signed-in native worker reproduced decomposition against a disposable copy of the accepted DAY-002 Feature and specification. Three exact children were created after one synthetic selection, read back, and the inspector advanced to the next artifact repair before Story breakdown. The live user's original Feature and spec are unchanged. The screenshots also confirm that native choice controls rendered in Desktop; the long Markdown approval prompt remains a separate UX concern, not part of the parser fix.
+
+This is a local qualification candidate, not a published release.
