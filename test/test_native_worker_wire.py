@@ -56,7 +56,7 @@ for line in sys.stdin:
 '''
 
 class NativeWireTests(unittest.TestCase):
-    def run_wire(self, accept):
+    def run_wire(self, accept, *, protocol="2025-11-25", capabilities=None):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             fixture = Fixture(base / "project")
@@ -82,14 +82,15 @@ class NativeWireTests(unittest.TestCase):
                     self.assertTrue(line,"MCP disconnected")
                     return json.loads(line)
                 try:
-                    send({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}}}}})
-                    self.assertEqual(read()["result"]["protocolVersion"], "2025-11-25")
+                    send({"id":1,"method":"initialize","params":{"protocolVersion":protocol,"capabilities":capabilities or {"elicitation":{"form":{}}}}})
+                    self.assertEqual(read()["result"]["protocolVersion"], protocol)
                     send({"method":"notifications/initialized"})
                     send({"id":2,"method":"tools/call","params":{"name":"refine-backlog","arguments":{"source":STORY}}})
                     choice=read()
                     self.assertEqual(choice.get("method"), "elicitation/create",choice)
                     props=choice["params"]["requestedSchema"]["properties"]
                     self.assertEqual(props["selection"]["type"],"array")
+                    self.assertEqual(set(props["selection"]["items"]),{"anyOf"})
                     self.assertIn("Breakdown",choice["params"]["message"])
                     self.assertTrue((fixture.root/PLAN).is_file())
                     self.assertFalse(any((fixture.root/task).exists() for task in TASKS))
@@ -138,6 +139,11 @@ class NativeWireTests(unittest.TestCase):
 
     def test_native_mcp_app_server_accept_and_readback(self):
         self.run_wire(True)
+
+    def test_codex_desktop_negotiated_extension_multiselect(self):
+        self.run_wire(True, protocol="2025-06-18", capabilities={
+            "elicitation":{"form":{},"url":{}},
+            "extensions":{"openai/elicitation":{"form":{}},"openai/form":{}}})
 
     def test_native_mcp_app_server_decline_and_no_task_writes(self):
         self.run_wire(False)

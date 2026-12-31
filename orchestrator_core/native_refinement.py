@@ -144,7 +144,7 @@ def selection_schema(project: Path, tasks: tuple[Change, ...]):
                {"const": "other", "title": "Other (describe)"}]
     return {"type": "object", "properties": {
         "selection": {"type": "array", "title": "Select Tasks", "minItems": 1,
-                      "items": {"type": "string", "anyOf": choices}, "default": ["all"]},
+                      "items": {"anyOf": choices}, "default": ["all"]},
         "other": {"type": "string", "title": "Describe other scope (only if selected)"},
         "confirm_omissions": {"type": "boolean", "title": "Explicitly allow omitted default operational Tasks",
                               "default": False}}, "required": ["selection"]}

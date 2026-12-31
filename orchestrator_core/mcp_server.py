@@ -128,6 +128,14 @@ def main() -> None:
     serve(engine, sys.stdin, sys.stdout)
 
 
+def supports_multiselect(version: str, capabilities: dict) -> bool:
+    # Current Codex Desktop offers the typed modern form extension even when
+    # its MCP client falls back to the older base protocol during initialize.
+    extensions = capabilities.get("extensions") or {}
+    native_form = extensions.get("openai/elicitation", {}) if isinstance(extensions, dict) else {}
+    return version == "2025-11-25" or (isinstance(native_form, dict) and "form" in native_form)
+
+
 def serve(engine: OrchestratorEngine, reader, writer) -> None:
     """MCP session owns native elicitation, not the agent or workflow core."""
     capabilities: dict = {}
@@ -139,7 +147,7 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
         writer.flush()
 
     def ask(message: str, schema: dict) -> dict | None:
-        if any(field.get("type") == "array" for field in schema.get("properties", {}).values()) and protocol_version != "2025-11-25":
+        if any(field.get("type") == "array" for field in schema.get("properties", {}).values()) and not supports_multiselect(protocol_version, capabilities):
             from .native_worker import WorkerFailure
             raise WorkerFailure("Host negotiated an older MCP protocol without multi-select elicitation; use a compatible interactive host.")
         request_id = "abt-choice-" + uuid.uuid4().hex
@@ -178,7 +186,7 @@ def serve(engine: OrchestratorEngine, reader, writer) -> None:
         if not isinstance(modes, dict) or (modes and "form" not in modes):
             return {"status": "blocked", "reason": "Host did not declare native MCP elicitation",
                     "recovery": "Open a trusted interactive host session with native question controls; no artifacts were changed."}
-        if protocol_version != "2025-11-25":
+        if not supports_multiselect(protocol_version, capabilities):
             return {"status": "blocked", "reason": "Host MCP protocol does not support native Task multi-select",
                     "recovery": "Use a host with MCP 2025-11-25 form support; no artifacts were changed."}
         return engine.refine_backlog(args, ask)
