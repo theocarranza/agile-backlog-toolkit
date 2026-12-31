@@ -86,7 +86,7 @@ def same_identity(change: Change, *, except_keys: tuple[str, ...] = ()):
 def _local_ticket(change: Change, project: Path | None = None):
     if (change.metadata.get("type") != "ticket" or change.record.type not in WORK_ITEM_TYPES
             or change.record.provider not in ("local", "filesystem")):
-        raise WorkerFailure(f"Expected a native local work item: {change.path.name}")
+        raise WorkerFailure(f"Expected native ticket frontmatter: type=ticket, work_item_type=Epic/Feature/User Story/Task, provider=local (or filesystem): {change.path.name}; observed provider={change.record.provider!r}")
     if project is not None:
         from .artifact_validator import validate_artifact
         failures = [check.detail for check in validate_artifact(
@@ -328,16 +328,24 @@ class NativeRefinement:
         for _ in range(3):
             result,tasks,before = self._propose("generate-breakdown-work-items",
                                                {**inputs,"plan_path":ref(self.project,plan)},"propose",feedback)
-            for task in tasks:
-                _local_ticket(task,self.project)
-                same_identity(task)
-                if (task.record.type!="Task" or resolve(self.project,task.record.parent_id or "")!=story
-                        or resolve(self.project,str(task.metadata.get("plan_ref","")))!=plan
-                        or not task.path.is_relative_to(self.artifacts / "Tickets" / "Ready")):
-                    raise WorkerFailure("Task proposal is not a native child of the exact Story and saved plan")
-                if task.metadata.get("task_role") == "breakdown" and not re.search(
-                        r"(?im)^\s*(?:State|Estado):\s*(?:Done|Concluído)\s*$",task.record.body):
-                    raise WorkerFailure("The native Breakdown Task must record Done")
+            try:
+                for task in tasks:
+                    _local_ticket(task,self.project)
+                    same_identity(task)
+                    if (task.record.type!="Task" or resolve(self.project,task.record.parent_id or "")!=story
+                            or resolve(self.project,str(task.metadata.get("plan_ref","")))!=plan
+                            or not task.path.is_relative_to(self.artifacts / "Tickets" / "Ready")):
+                        raise WorkerFailure("Task proposal is not a native child of the exact Story and saved plan")
+                    if task.metadata.get("task_role") == "breakdown" and not re.search(
+                            r"(?im)^\s*(?:State|Estado):\s*(?:Done|Concluído)\s*$",task.record.body):
+                        raise WorkerFailure("The native Breakdown Task must record Done")
+            except WorkerFailure as error:
+                # The worker owns the proposed content. Return the exact validation
+                # finding for correction without presenting or writing invalid bytes.
+                if _ == 2:
+                    raise
+                feedback = {"repair": str(error), "previous_request": feedback}
+                continue
             roles = tuple(_normalized(c.metadata.get("task_role")) for c in tasks)
             if prior:
                 if not {c.path for c in tasks}.issubset(prior_paths):

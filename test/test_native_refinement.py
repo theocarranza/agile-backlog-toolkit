@@ -172,6 +172,28 @@ class TestNativeRefinement(unittest.TestCase):
             self.assertEqual(len(calls),1)
             self.assertEqual(w.events.count(("generate-breakdown-work-items","propose")),2)
 
+    def test_worker_repairs_missing_provider_before_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.story()
+            class MissingProviderWorker(ScriptWorker):
+                def propose(self, skill, inputs, phase, feedback=None):
+                    proposal=super().propose(skill,inputs,phase,feedback)
+                    if skill=="generate-breakdown-work-items" and phase=="propose" and not feedback:
+                        proposal["writes"][0]["content"]=proposal["writes"][0]["content"].replace('provider: "local"\n',"")
+                    if feedback:
+                        assert "provider" in feedback["repair"]
+                    return proposal
+            worker=MissingProviderWorker(fixture)
+            decisions=[]
+            def ask(message,schema):
+                assert not any((fixture.root/task).exists() for task in TASKS)
+                decisions.append(message)
+                return {"selection":["all"]}
+            outcome=NativeRefinement(fixture.root,worker,ask).run(STORY)
+            self.assertEqual(outcome["status"],"complete",outcome)
+            self.assertEqual(len(decisions),1)
+            self.assertEqual(worker.events.count(("generate-breakdown-work-items","propose")),2)
+
     def test_cancel_never_writes_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=Fixture(Path(tmp));f.story()

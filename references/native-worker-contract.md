@@ -16,6 +16,10 @@ Return the JSON schema supplied by the host:
 
 Do not return a skill instruction payload or a success claim as a proposal. Do not fake an answer or approvals. If the source or native references are unavailable, return blocked with an actionable explanation. Prior decision or feedback included by the controller is actual input; do not ask it again.
 
+## Local native ticket frontmatter
+
+Every newly proposed local work item comes with native YAML frontmatter. Include `type: ticket`, `work_item_type` (exactly Epic, Feature, User Story or Task), `provider: local` (or preserve the existing file's `filesystem`), and the actual `language`. Do not invent provider IDs. A child includes the exact `parent_id`; every Task includes its exact `plan_ref` and `task_role` (delivery, staging, review or breakdown). Preserve existing metadata and native source identity. The inspector cannot infer a missing provider field from destination alone. When feedback supplies a validation finding, correct that proposal before returning it again; do not ask the user to fix generated metadata.
+
 ## Native phases
 
 - generate-work-item / propose: perform native intake, research and draft. Return the raw Story/Feature/Epic and linked spec in the configured locations. Include the inspector's exact source_ref/source_digest. The user will approve the displayed scope and its in-place refinement.
