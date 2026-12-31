@@ -46,6 +46,7 @@ for line in sys.stdin:
         assert Path(skill["path"]).is_file()
         assert Path(skill["path"]).parent.name == skill["name"]
         payload = json.loads(prompt["text"].split("Native phase and inputs: ",1)[1])
+        assert payload["inputs"]["artifacts_path"] == "AI_Codex"
         result = worker.propose(skill["name"], payload["inputs"], payload["phase"], payload["feedback"])
         with open(os.environ["ABT_TEST_TRACE"],"a") as trace:
             trace.write(json.dumps({"thread":args["threadId"],"skill":skill["name"],"phase":payload["phase"]})+"\n")

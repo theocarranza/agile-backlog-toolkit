@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-31
+
+### Fixed
+
+- Pass the controller-resolved artifacts path to every native worker invocation, including environment overrides. Reject out-of-lane proposals before reading or persisting their content, report the rejected paths, and let the same worker repair the proposal before review.
+
 ## [0.16.0] - 2026-12-31
 
 ### Added

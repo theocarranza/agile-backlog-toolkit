@@ -62,22 +62,30 @@ def snapshot(root: Path) -> dict[Path, str]:
             if path.is_file() and path.resolve().is_relative_to(root)}
 
 
+class ArtifactLaneFailure(WorkerFailure):
+    """A proposed path violated the native controller’s configured write lanes."""
+
+
 def changes_from_result(project: Path, artifacts: Path, result: dict) -> tuple[Change, ...]:
     # Reject symbolic aliases presented as distinct writable paths.
     paths = tuple((Path(item["path"]) if Path(item["path"]).is_absolute() else project / item["path"])
                   for item in result["writes"])
     if any(".." in path.parts or path != path.resolve() for path in paths):
         raise WorkerFailure("Worker proposed an ambiguous or symbolic artifact path")
-    changes = tuple(Change(path, item["content"], digest(path)) for path,item in zip(paths,result["writes"]))
-    if not changes or len({change.path for change in changes}) != len(changes):
+    if not paths or len(set(paths)) != len(paths):
         raise WorkerFailure("Worker proposal is empty or repeats artifact paths")
-    if any(not change.path.is_relative_to(artifacts) or change.path.suffix != ".md"
-           or change.path.parent == artifacts for change in changes):
-        raise WorkerFailure("Worker proposed a write outside the configured artifact lanes")
-    if any(change.path.relative_to(artifacts).parts[0] not in {"Tickets", "Specs", "Implementation_Plans"}
-           for change in changes):
-        raise WorkerFailure("Worker proposed a write outside native artifact lanes")
-    return changes
+    invalid = tuple(path for path in paths
+                    if not path.is_relative_to(artifacts) or path == artifacts or path.suffix != ".md"
+                    or path.parent == artifacts
+                    or path.relative_to(artifacts).parts[0] not in {"Tickets", "Specs", "Implementation_Plans"})
+    if invalid:
+        raise ArtifactLaneFailure(
+            "Worker proposed paths outside the configured artifact lanes: "
+            + ", ".join(ref(project, path) for path in invalid)
+            + ". Use only " + ref(project, artifacts)
+            + "/{Tickets,Specs,Implementation_Plans}/*.md (including native nested lanes)."
+        )
+    return tuple(Change(path, item["content"], digest(path)) for path, item in zip(paths, result["writes"]))
 
 
 def same_identity(change: Change, *, except_keys: tuple[str, ...] = ()):
@@ -228,27 +236,36 @@ class NativeRefinement:
 
     def _propose(self, skill, inputs, phase="propose", feedback=None):
         before = snapshot(self.artifacts)
-        result = self.worker.propose(skill, inputs, phase, feedback=feedback)
-        # ABT transforms supplied decisions into work items. A worker requesting a
-        # product/technical decision must preserve it instead of interviewing the user.
-        for _ in range(2):
+        # The controller has already resolved environment/config precedence. The
+        # worker may not see that environment, so pass the same lane explicitly.
+        inputs = {**inputs, "artifacts_path": ref(self.project, self.artifacts)}
+        for attempt in range(3):
+            result = self.worker.propose(skill, inputs, phase, feedback=feedback)
             if snapshot(self.artifacts) != before:
                 raise WorkerFailure("Read-only worker changed artifacts before approval")
-            if result["status"] != "clarification":
-                break
-            result = self.worker.propose(skill, inputs, phase, feedback={
-                "repair": "Do not ask or answer product/technical questions. Preserve the unresolved decision as a meaningful @TODO for its downstream owner in the proposed artifacts. Do not invent requirements or acceptance criteria. If a faithful proposal is impossible, return blocked with the exact missing source input.",
-                "unresolved_question": result["question"],
-                **({"prior_feedback": feedback} if feedback else {}),
-            })
-        if snapshot(self.artifacts) != before:
-            raise WorkerFailure("Read-only worker changed artifacts before approval")
-        if result["status"] == "clarification":
-            raise WorkerFailure("Native worker cannot produce a faithful proposal without resolving: "
-                                + result["question"] + ". Supply the missing decision in the source or return it to its owner; ABT does not resolve it.")
-        if result["status"] != "proposal":
-            raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
-        return result, changes_from_result(self.project, self.artifacts, result), before
+            if result["status"] == "clarification":
+                if attempt == 2:
+                    raise WorkerFailure("Native worker cannot produce a faithful proposal without resolving: "
+                                        + result["question"] + ". Supply the missing decision in the source or return it to its owner; ABT does not resolve it.")
+                # ABT transforms decisions into work items. Preserve gaps instead
+                # of interviewing the user.
+                feedback = {
+                    "repair": "Do not ask or answer product/technical questions. Preserve the unresolved decision as a meaningful @TODO for its downstream owner in the proposed artifacts. Do not invent requirements or acceptance criteria. If a faithful proposal is impossible, return blocked with the exact missing source input.",
+                    "unresolved_question": result["question"],
+                    **({"prior_feedback": feedback} if feedback else {}),
+                }
+                continue
+            if result["status"] != "proposal":
+                raise WorkerFailure(result["summary"] or "Native worker did not return an executable proposal")
+            try:
+                return result, changes_from_result(self.project, self.artifacts, result), before
+            except ArtifactLaneFailure as error:
+                if attempt == 2:
+                    raise
+                # Reject every proposed byte, then ask the same worker to correct
+                # its paths and cross-references before any review or persistence.
+                feedback = {"repair": str(error) + " Correct the proposal paths and all affected references without changing its scope.",
+                            "prior_feedback": feedback}
 
     def _review_payload(self, stage, summary, changes, plan=None):
         """Project exact native artifacts into one read-only review document tree."""
