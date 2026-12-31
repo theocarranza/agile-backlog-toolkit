@@ -34,6 +34,8 @@ for line in sys.stdin:
         send({"id":req["id"], "result":{}})
     elif method == "thread/start":
         assert args["sandbox"] == "read-only"
+        assert args["config"]["mcp_servers"]["agile-backlog-toolkit-orchestrator"]["enabled"] is False
+        assert args["config"]["mcp_servers"]["agile-backlog-toolkit-orchestrator"]["args"] == ["-m","orchestrator_core","mcp"]
         send({"id":req["id"], "result":{"thread":{"id":"worker-1"}}})
     elif method == "turn/start":
         assert args["threadId"] == "worker-1"
@@ -56,7 +58,7 @@ for line in sys.stdin:
 '''
 
 class NativeWireTests(unittest.TestCase):
-    def run_wire(self, accept, *, protocol="2025-11-25", capabilities=None, discover=False):
+    def run_wire(self, accept, *, protocol="2025-11-25", capabilities=None, discover=False, review_details=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             fixture = Fixture(base / "project")
@@ -100,6 +102,17 @@ class NativeWireTests(unittest.TestCase):
                     self.assertIn("Breakdown",choice["params"]["message"])
                     self.assertTrue((fixture.root/PLAN).is_file())
                     self.assertFalse(any((fixture.root/task).exists() for task in TASKS))
+                    if review_details:
+                        original = choice["params"]["requestedSchema"]
+                        send({"id":choice["id"],"result":{"action":"accept","content":{"selection":["all","review_details"]}}})
+                        details=read()
+                        self.assertEqual(details["method"],"elicitation/create")
+                        self.assertIn("Proposed details 1/",details["params"]["message"])
+                        self.assertFalse(any((fixture.root/task).exists() for task in TASKS))
+                        send({"id":details["id"],"result":{"action":"accept","content":{"decision":"return_to_review"}}})
+                        choice=read()
+                        self.assertEqual(choice["params"]["requestedSchema"],original)
+                        self.assertFalse(any((fixture.root/task).exists() for task in TASKS))
                     # An unrelated response must not become this approval.
                     send({"id":"old","result":{"action":"accept","content":{"selection":["all"]}}})
                     send({"method":"notifications/cancelled","params":{"requestId":"old"}})
@@ -120,6 +133,30 @@ class NativeWireTests(unittest.TestCase):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+
+    def test_worker_mode_cannot_call_its_own_orchestrator(self):
+        from orchestrator_core.engine import OrchestratorEngine
+        from orchestrator_core.mcp_server import process_message
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp));fixture.story()
+            engine=OrchestratorEngine(ROOT/"skills",project_root=fixture.root,state_dir=fixture.root/"state",quiet=True)
+            with patch.dict(os.environ,{"AGILE_WORKER_MODE":"1"}), patch.object(engine,"run_tool_call",side_effect=AssertionError("Recursive handler ran")):
+                listing=json.loads(process_message(json.dumps({"id":1,"method":"tools/list"}),engine))
+                self.assertEqual(listing["result"]["tools"],[])
+                for name in ("auto-fix-artifact","validate-artifact","generate-breakdown-work-items","refine-backlog"):
+                    output=json.loads(process_message(json.dumps({"id":2,"method":"tools/call","params":{"name":name,"arguments":{}}}),engine))
+                    self.assertTrue(output["result"]["isError"])
+                    self.assertIn("controller owns",output["result"]["content"][0]["text"])
+
+    def test_genuine_host_request_is_not_approved_and_reports_exact_tool(self):
+        from orchestrator_core.native_worker import CodexWorker, WorkerFailure
+        import time
+        worker=CodexWorker(ROOT,ROOT/"skills")
+        worker.messages.put({"id":42,"method":"mcpServer/elicitation/request","params":{
+            "serverName":"example","_meta":{"tool_name":"external-read"}}})
+        with self.assertRaisesRegex(WorkerFailure,"example/external-read.*No worker permission was granted"):
+            worker._receive(time.monotonic()+1)
 
     def test_unqualified_form_clients_fail_before_model_or_writes(self):
         from orchestrator_core.engine import OrchestratorEngine
@@ -154,6 +191,9 @@ class NativeWireTests(unittest.TestCase):
     def test_codex_app_server_legacy_initialize_after_modern_discovery(self):
         self.run_wire(True, protocol="2025-06-18", discover=True,
                       capabilities={"elicitation":{"form":{},"url":{}}})
+
+    def test_optional_detail_navigation_does_not_write_or_change_the_selection(self):
+        self.run_wire(True, review_details=True)
 
     def test_native_mcp_app_server_decline_and_no_task_writes(self):
         self.run_wire(False)

@@ -7,6 +7,7 @@ from pathlib import Path
 import uuid
 
 from .engine import OrchestratorEngine
+from .native_worker import NATIVE_ORCHESTRATOR_SERVER
 
 INSPECT_ARTIFACT_TOOL = {
     "name": "inspect-artifact",
@@ -70,11 +71,15 @@ def process_message(line: str, engine: OrchestratorEngine, refine=None) -> str:
                 if msg.get("params", {}).get("protocolVersion") in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
                 else "2025-11-25",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "agile-backlog-toolkit-orchestrator", "version": "0.1.0"},
+                "serverInfo": {"name": NATIVE_ORCHESTRATOR_SERVER, "version": "0.1.0"},
             }
         elif method == "tools/list":
-            response["result"] = {"tools": [*(tool for tool in engine.list_tools() if tool["name"] != REFINE_BACKLOG_TOOL_NAME
-                                           or os.environ.get("AGILE_WORKER_MODE") != "1"), INSPECT_ARTIFACT_TOOL]}
+            response["result"] = {"tools": [] if os.environ.get("AGILE_WORKER_MODE") == "1"
+                                  else [*engine.list_tools(), INSPECT_ARTIFACT_TOOL]}
+        elif method == "tools/call" and os.environ.get("AGILE_WORKER_MODE") == "1":
+            response["result"] = {"isError": True, "content": [{"type": "text", "text": (
+                "ABT controller owns native validation and persistence. "
+                "The read-only worker must return the structured artifact proposal or clarification.")}]}
         elif method == "tools/call":
             params = msg.get("params", {})
             name = params.get("name")

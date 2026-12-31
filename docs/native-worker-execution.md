@@ -100,3 +100,15 @@ The smallest owner-correct repair is in ABT's shared artifact parser: recognize 
 Regression coverage: four focused tests for block/flow equivalence, indentless lists, exact field replacement, and a three-child decomposition that corrects all native validation findings before a single synthetic approval. Final local suite: 513 tests discovered, 512 passed, one live Azure skipped. A real signed-in native worker reproduced decomposition against a disposable copy of the accepted DAY-002 Feature and specification. Three exact children were created after one synthetic selection, read back, and the inspector advanced to the next artifact repair before Story breakdown. The live user's original Feature and spec are unchanged. The screenshots also confirm that native choice controls rendered in Desktop; the long Markdown approval prompt remains a separate UX concern, not part of the parser fix.
 
 This is a local qualification candidate, not a published release.
+
+## DAY-002 follow-up: local 0.15.1-dev.2
+
+The Desktop retry passed decomposition and finished the first Story's plan and five Tasks. It stopped at the second Story's artifact repair because the read-only native worker invoked its own ABT `auto-fix-artifact` MCP tool, starting a redundant host-authorization request. The original problem was not a missing user approval.
+
+The child Codex thread now disables its own ABT orchestrator registration (verified on the actual thread's MCP inventory); the worker-mode MCP server also exposes no nested tools and rejects attempted self-calls. The native auto-fix worker uses the controller's supplied findings and returns a typed proposal or clarification, without performing another native critic/permission/persistence sequence. External host permission requests remain unapproved and report the server/tool name when known.
+
+A real signed-in worker resumed a disposable copy of the exact blocked trial. It returned the genuine product clarification through the parent, accepted a **synthetic test-only** answer, and the native coverage reconciliation kept both existing Stories. The subsequent real native worker finished the remaining Story: independent inspection returned `complete` with 14 work items, two plans and eleven Tasks. One Task selection was needed in that final run; all seven existing overdue-Story artifacts (Story, plan, five Tasks) retained identical hashes.
+
+The Desktop screenshots also exposed an oversized approval form. The actual two-Story split changed from 5,678 characters of proposed document text to an 866-character compact review of the exact items/scope/criteria. Full proposed documents remain available through optional paged review; returning to the same review never writes, changes the proposals, or implicitly approves a selection. Native renderer pixel-level improvement requires a fresh Desktop test.
+
+Final local suite: 517 tests discovered, 516 passed, one live Azure skipped; three adapter packaging checks passed. The worker boundary and optional review navigation regressions passed separately. This is a local qualification candidate, not a published release.

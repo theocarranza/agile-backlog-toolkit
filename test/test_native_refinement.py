@@ -229,6 +229,44 @@ class TestNativeRefinement(unittest.TestCase):
             self.assertEqual((fixture.root/FEATURE).read_bytes(),parent_before)
             self.assertIn("Both totals stay accurate.",(fixture.root/STORY).read_text())
 
+    def test_compact_review_keeps_item_list_and_full_details_available(self):
+        from orchestrator_core.native_refinement import (Change, _compact_proposal_text,
+            _proposal_text, _detail_pages, snapshot)
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(Path(tmp));f.story()
+            artifacts=f.root/"AI_Codex"
+            with tempfile.TemporaryDirectory() as draftdir:
+                draft=Fixture(Path(draftdir))
+                changes=[]
+                for path in TASKS:
+                    draft.task(path,enriched=True)
+                    content=(draft.root/path).read_text()+"\n"+"Original historical detail. "*300
+                    changes.append(Change(f.root/path,content,None))
+            changes=tuple(changes)
+            compact=_compact_proposal_text(f.root,"Review these Tasks",changes)
+            details=_proposal_text(f.root,"Review these Tasks",changes)
+            self.assertLessEqual(len(compact),1400)
+            self.assertIn("Breakdown",compact)
+            self.assertNotIn("Original historical detail",compact)
+            self.assertGreater(len(details),len(compact)*4)
+            self.assertEqual("".join(_detail_pages(details)),details)
+            self.assertTrue(all(len(page)<=1100 for page in _detail_pages(details)))
+            # Details are navigation only. No files are written or approvals
+            # implied until the one final, actual scope approval.
+            before=snapshot(artifacts)
+            answers=iter([{"decision":"review_details"},{"decision":"return_to_review"},{"decision":"approve"}])
+            seen=[]
+            def ask(message,schema):
+                self.assertEqual(snapshot(artifacts),before)
+                seen.append(message)
+                return next(answers)
+            controller=NativeRefinement(f.root,None,ask);controller.artifacts=artifacts
+            controller._approve("Review these Tasks",changes,before)
+            self.assertEqual(len(seen),3)
+            self.assertEqual(seen[0],seen[-1])
+            self.assertIn("Proposed details 1/",seen[1])
+            self.assertEqual(snapshot(artifacts),before)
+
     def test_cancel_never_writes_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=Fixture(Path(tmp));f.story()
