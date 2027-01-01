@@ -12,7 +12,9 @@ from .ingest import ingest_from_text, ingest_file, parse_frontmatter, replace_fr
 from .project_config import load_project_config
 from .refinement import (WORK_ITEM_TYPES, DEFAULT_TASK_ROLES, has_unfilled_content, complete_task_roles,
                          inspect_artifact, Ticket, _missing_criteria, _refs, _normalized,
-                         _parent_requirements, _current_body, _text, _criteria, ENRICHED_FORMATS)
+                         _parent_requirements, _current_body, _text, _criteria, ENRICHED_FORMATS,
+                         reconcile_generated_selection_note, unchecked_breakdown_criteria,
+                         standard_breakdown_criteria)
 from .providers.filesystem import persist_approved_markdown
 from .native_worker import WorkerFailure
 from .artifact_validator import resolve_language, SECTION_LABELS_BY_LANGUAGE, detect_body_format
@@ -560,9 +562,50 @@ class NativeRefinement:
             return
         raise WorkerFailure("Refined review changes did not converge; retry the same source")
 
+    def _reconcile_selection_evidence(self, story: Path, plan: Path, inputs: dict):
+        """Record only proven native selected-path relationships; preserve historical source."""
+        # Re-read the authoritative inspector before recording completion evidence.
+        action = inspect_artifact(self.project, ref(self.project, story), source_kind="path")
+        current = action.get("inputs", {})
+        if (action.get("skill") != "generate-breakdown-work-items"
+                or not current.get("reconcile_selection_evidence")
+                or current.get("plan_path") != inputs.get("plan_path")
+                or current.get("breakdown_paths") != inputs.get("breakdown_paths")):
+            raise WorkerFailure("Selected Task evidence changed before reconciliation")
+        changes = []
+        plan_text = plan.read_text(encoding="utf-8")
+        updated = reconcile_generated_selection_note(plan_text)
+        if updated != plan_text:
+            changes.append(Change(plan, updated, digest(plan)))
+        for reference in current.get("breakdown_paths", []):
+            path = resolve(self.project, reference)
+            record = ingest_file(path)
+            criteria = unchecked_breakdown_criteria(Ticket(path, record))
+            if not criteria or not standard_breakdown_criteria(criteria):
+                raise WorkerFailure("Cannot verify nonstandard Breakdown completion criteria")
+            text = path.read_text(encoding="utf-8")
+            # Only the active acceptance section is updated; Original Description remains verbatim.
+            label = SECTION_LABELS_BY_LANGUAGE[resolve_language(record.frontmatter)]["acceptance_criteria"]
+            pattern = r"(?m)(^##[ \t]+" + re.escape(label) + r"[ \t]*$\n)(.*?)(?=^##[ \t]|\Z)"
+            def mark(match):
+                content = re.sub(r"(?m)^(\s*- )\[ \](\s+)(.+)$",
+                                 lambda line: line.group(1)+"[x]"+line.group(2)+line.group(3)
+                                 if line.group(3) in criteria else line.group(0), match.group(2))
+                return match.group(1)+content
+            updated = re.sub(pattern, mark, text, count=1, flags=re.DOTALL)
+            if updated == text:
+                raise WorkerFailure("Cannot record active Breakdown evidence")
+            changes.append(Change(path,updated,digest(path)))
+        self._persist(tuple(changes))
+
     def _breakdown(self, inputs):
         story = resolve(self.project,inputs["work_item_ref"])
         plan = resolve(self.project,inputs["plan_path"]) if inputs.get("plan_path") else None
+        if inputs.get("reconcile_selection_evidence"):
+            if plan is None:
+                raise WorkerFailure("Missing plan for selected Task evidence")
+            self._reconcile_selection_evidence(story, plan, inputs)
+            return
         initial_plan = plan
         plan_missing = (plan is None or not plan.is_file()
                         or _missing_criteria(Ticket(story,ingest_file(story)),parse_frontmatter(plan.read_text(encoding="utf-8"))[1])
@@ -653,6 +696,7 @@ class NativeRefinement:
             updated = replace_frontmatter_fields(plan_text, {"task_refs":[ref(self.project,c.path) for c in selected],
                                                       "task_roles":[roles[i] for i in indices],
                                                       "excluded_task_roles":omissions})
+            updated = reconcile_generated_selection_note(updated)
             estimated = self._estimate(story,selected,set(c.path for c in selected))
             self._persist((Change(plan,updated,digest(plan)),*estimated))
             return

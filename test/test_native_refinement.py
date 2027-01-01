@@ -122,6 +122,64 @@ class TestNativeRefinement(unittest.TestCase):
             self.assertEqual(len(worker.events),seen)
             return worker.events,decisions
 
+    def test_live_trial_selection_evidence_repaired_without_new_approval(self):
+        """Observed 0.16.2 plan prose/Breakdown checkbox contradicted approved task_refs."""
+        from orchestrator_core.refinement import NO_TASK_SELECTION, RECORDED_TASK_SELECTION
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp))
+            fixture.story()
+            fixture.plan()
+            for path in TASKS:
+                fixture.task(path,enriched=True)
+            plan=fixture.root/PLAN
+            plan.write_text(replace_frontmatter_fields(plan.read_text(),{"task_roles":list(ROLES),"excluded_task_roles":[]})
+                            + "\n## Default operational Tasks\n\nTask decomposition will add Staging, Review, and Breakdown after the delivery Tasks. " + NO_TASK_SELECTION + "\n")
+            breakdown=fixture.root/TASKS[-1]
+            criterion="Confirm the selected Tasks and their relationship to the Story and plan are recorded."
+            breakdown.write_text(breakdown.read_text().replace("- [x] Verify the planned Tasks exist","- [ ] "+criterion)
+                                 +"\n## Completion evidence\n\n- [ ] "+criterion+"\n")
+            historic=breakdown.read_text().split("## 📄 Original Description",1)[1]
+            worker=ScriptWorker(fixture)
+            def unexpected(*_): self.fail("Existing verified selection must not repeat approval")
+            initial=fixture.inspect()
+            self.assertEqual(initial["status"],"next")
+            self.assertTrue(initial["inputs"]["reconcile_selection_evidence"])
+            controller=NativeRefinement(fixture.root,worker,unexpected)
+            self.assertEqual(controller.run(STORY,source_kind="path")["status"],"complete")
+            self.assertFalse(worker.events)
+            self.assertNotIn(NO_TASK_SELECTION,plan.read_text())
+            self.assertIn(RECORDED_TASK_SELECTION,plan.read_text())
+            self.assertIn("- [x] "+criterion,breakdown.read_text().split("## 📄 Original Description",1)[0])
+            self.assertEqual(breakdown.read_text().split("## 📄 Original Description",1)[1],historic)
+            before=fixture.snapshot()
+            self.assertEqual(controller.run(STORY,source_kind="path")["status"],"complete")
+            self.assertEqual(fixture.snapshot(),before)
+
+    def test_selection_note_repair_preserves_quoted_and_historical_content(self):
+        from orchestrator_core.refinement import GENERATED_SELECTION_NOTE, reconcile_generated_selection_note
+        header="---\ntype: implementation-plan\n---\n\n"
+        paragraph="## Default operational Tasks\n\n"+GENERATED_SELECTION_NOTE+"\n"
+        quoted="```md\n"+paragraph+"```\n"
+        self.assertEqual(reconcile_generated_selection_note(header+quoted),header+quoted)
+        self.assertTrue(reconcile_generated_selection_note(header+quoted+"\n"+paragraph).startswith(header+quoted))
+        with self.assertRaises(ValueError):
+            reconcile_generated_selection_note(header+paragraph+"\n"+paragraph)
+
+    def test_unproven_breakdown_criterion_is_not_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture=Fixture(Path(tmp)); fixture.story(); fixture.plan()
+            for path in TASKS: fixture.task(path,enriched=True)
+            path=fixture.root/TASKS[-1]
+            path.write_text(path.read_text().replace("- [x] Verify the planned Tasks exist","- [ ] Verify external acceptance"))
+            before=fixture.snapshot()
+            worker=ScriptWorker(fixture)
+            controller=NativeRefinement(fixture.root,worker,lambda *_: self.fail("Do not invent approval"))
+            result=controller.run(STORY,source_kind="path")
+            self.assertEqual(result["status"],"blocked",result)
+            self.assertIn("unverified nonstandard",result["reason"])
+            self.assertEqual(fixture.snapshot(),before)
+            self.assertFalse(worker.events)
+
     def test_idea_with_one_root_and_task_decision(self):
         events,decisions=self.scenario(lambda f:None,IDEA,"idea")
         self.assertEqual(len(decisions),4)
