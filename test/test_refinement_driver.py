@@ -188,6 +188,7 @@ class Fixture:
                  "review": "Review the Story acceptance criteria", "breakdown": "Verify the planned Tasks exist"}[role]
         raw = f"# {title}\n\n{action}.\n\nParent Story: {parent}\n\nImplementation Plan: {PLAN}\n"
         state = "\nState: Done\n" if role == "breakdown" else ""
+        check = "x" if role == "breakdown" else " "
         extra_criterion = f"- [ ] {AC2}" if role == "delivery" and not coverage_gap else ""
         body = raw + state if not enriched else f"""# {title}
 
@@ -201,7 +202,7 @@ class Fixture:
 
 ## ✅ Acceptance Criteria
 
-- [ ] {action}
+- [{check}] {action}
 {extra_criterion}
 
 ## 🔧 Technical Notes

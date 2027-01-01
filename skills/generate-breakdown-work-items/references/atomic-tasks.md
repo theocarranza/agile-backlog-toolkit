@@ -167,7 +167,13 @@ When `destination` is `filesystem` or `both`:
 4. Body: title heading + short description (WHAT for this atomic unit) + link/ref to `plan_path`
    and parent Story.
    This is a raw Task draft, not final refinement. The native `refine-backlog` driver
-   enriches selected Tasks in place and validates their final contents.
+   enriches selected Tasks in place and validates their final contents. For the standard Breakdown
+   Task, use the completion criterion “Confirm the selected Tasks and their relationship to the
+   Story and plan are recorded.” (pt-BR: “Confirmar que as tarefas selecionadas e sua relação
+   com a história e o plano estão registradas.”). The native controller records the active
+   completion checkbox only after verifying the exact approved selected paths, role and parent
+   links, plan links and acceptance coverage. Preserve any historical Original Description.
+   Do not mark other criteria complete merely because the Breakdown state says Done.
 
 ### Azure Task board
 

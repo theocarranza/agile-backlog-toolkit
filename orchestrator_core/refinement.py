@@ -182,6 +182,56 @@ def _acceptance_section(ticket: Ticket) -> str:
     return enriched_content(ticket.record.body, label)
 
 
+NO_TASK_SELECTION = "No Task selection is recorded in this draft plan."
+RECORDED_TASK_SELECTION = "The approved Task selection is recorded in task_refs, task_roles and excluded_task_roles above."
+GENERATED_SELECTION_NOTE = (
+    "Task decomposition will add Staging, Review, and Breakdown after the delivery Tasks. "
+    + NO_TASK_SELECTION
+)
+_SELECTION_NOTE_RE = re.compile(
+    r"(?m)^## Default operational Tasks[ \t]*\r?\n\r?\n"
+    + re.escape(GENERATED_SELECTION_NOTE) + r"[ \t]*(?=\r?$)"
+)
+
+
+def generated_selection_notes(body: str) -> tuple[re.Match, ...]:
+    """Only the exact native draft paragraph, not quoted or arbitrary source text."""
+    result = []
+    for match in _SELECTION_NOTE_RE.finditer(body):
+        prefix = body[:match.start()]
+        if len(re.findall(r"(?m)^[ \t]*(?:```|~~~)", prefix)) % 2 == 0:
+            result.append(match)
+    return tuple(result)
+
+
+def reconcile_generated_selection_note(text: str) -> str:
+    _, body = parse_frontmatter(text)
+    matches = generated_selection_notes(body)
+    if len(matches) > 1:
+        raise ValueError("Multiple generated Task selection notes require reconciliation")
+    if not matches:
+        return text
+    match = matches[0]
+    offset = len(text)-len(body)
+    replacement = match.group().replace(GENERATED_SELECTION_NOTE, RECORDED_TASK_SELECTION)
+    return text[:offset+match.start()]+replacement+text[offset+match.end():]
+
+STANDARD_BREAKDOWN_CHECKS = frozenset((
+    "confirm the selected tasks and their relationship to the story and plan are recorded.",
+    "verify the planned tasks exist",
+    "verify the planned tasks exist.",
+    "confirmar que as tarefas selecionadas e sua relação com a história e o plano estão registradas.",
+))
+
+
+def unchecked_breakdown_criteria(ticket: Ticket) -> tuple[str, ...]:
+    return tuple(re.findall(r"(?m)^\s*- \[ \]\s+(.+)$", _acceptance_section(ticket)))
+
+
+def standard_breakdown_criteria(criteria: tuple[str, ...]) -> bool:
+    return all(_text(criterion) in STANDARD_BREAKDOWN_CHECKS for criterion in criteria)
+
+
 def _criteria(story: Ticket) -> tuple[str, ...]:
     return tuple(re.findall(r"(?m)^\s*- \[[ xX]\]\s+(.+)$", _acceptance_section(story)))
 
@@ -347,6 +397,23 @@ def _inspect_story(backlog: Backlog, story: Ticket, children: tuple[Ticket, ...]
         return _next("enrich-work-item", "Selected delivery Tasks do not trace every Story acceptance criterion in their current acceptance sections",
                      **base, candidate_tasks=[backlog.ref(child.path) for child in delivery],
                      missing_criteria=list(missing_criteria), preserve_path=True)
+    breakdowns = tuple(child for child in children
+                       if _normalized(child.record.frontmatter.get("task_role")) == "breakdown")
+    unchecked = tuple(criterion for child in breakdowns for criterion in unchecked_breakdown_criteria(child))
+    if unchecked and not standard_breakdown_criteria(unchecked):
+        return _blocked("Breakdown has unverified nonstandard completion criteria",
+                        "Verify the exact unchecked Breakdown criteria with their native owner; do not mark them Done without evidence.",
+                        **base, unchecked_criteria=list(unchecked))
+    notes = generated_selection_notes(plan.body)
+    if len(notes) > 1:
+        return _blocked("Multiple generated Task selection notes require reconciliation",
+                        "Identify the exact native plan selection note; preserve quoted source content.", **base)
+    if notes or unchecked:
+        return _next("generate-breakdown-work-items",
+                     "Reconcile recorded Task selection and verified Breakdown relationship evidence",
+                     **base, reconcile_selection_evidence=True,
+                     breakdown_paths=[backlog.ref(child.path) for child in breakdowns
+                                      if unchecked_breakdown_criteria(child)])
     return None
 
 

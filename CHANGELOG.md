@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3] - 2027-01-01
+
+### Fixed
+
+- Reconcile the exact generated plan selection note with the accepted Task selection. After verifying the selected Tasks, native hierarchy, plan links and coverage, record the standard Breakdown completion criterion in the active acceptance section without repeating approval. Preserve the original description; refuse unverified nonstandard criteria.
+
 ## [0.16.2] - 2026-12-31
 
 ### Fixed
